@@ -91,9 +91,18 @@ outdir: "out_singlecell"
 |---|---|
 | `--input_vdj_contigs` | Cell Ranger VDJ outputs (`filtered_contig_annotations.csv`, `clonotypes.csv`), e.g. `cellranger/*/outs` |
 | `--sample_sheet` | CSV with `sample` and `path` (the sample's Cell Ranger folder), plus optional `patient_id`, `timepoint`, `origin`, `alias` and any extra metadata columns. Note: a different parameter from the bulk `--samplesheet` |
-| `--input_annotated_object` | Optional annotated GEX Seurat object (RDS). With it, the run takes the **VDJ+GEX route** (CoNGA, TCRi, cell-state analyses); without it, the **VDJ-only route** |
+| `--input_annotated_object` | Optional annotated GEX Seurat object (RDS). With it, the run takes the **VDJ+GEX route** (CoNGA, TCRi, cell-state analyses); without it, the **VDJ-only route**. It may cover only some libraries (see below) |
 
 Cells are pooled per sample into pseudobulk repertoires (`--pseudobulk_by_phenotype` pools per sample and cell type instead); units with too few clones or cells (`--pseudobulk_qc_min_clones`, `--pseudobulk_qc_min_cells`) are dropped or stop the run (`--pseudobulk_qc_mode`). Timepoints are ordered numerically or alphabetically unless `--timepoint_order` gives the order (e.g. `"d0,d14,d28"`).
+
+**Libraries without GEX in a VDJ+GEX run.** The GEX object does not need to cover every library in `--sample_sheet`; for example, tumour libraries may have GEX while blood libraries have only VDJ. The object's sample names (`orig.ident`) must match the sample sheet's `sample` for the libraries it covers. Each library gets the analyses its data allow:
+
+| Library | TCR repertoire built from | TCR-only analyses (generation probability, sharing, selection test, GIANA / GLIPH2 / TCRdist3, consensus clusters, clonal dynamics, compartments, results tables) | GEX analyses (cell states, CoNGA, TCRi, plasticity, marker expression) |
+|---|---|---|---|
+| Has cells in the GEX object | its T cells in the object (`SC_TO_CDR3`) | yes | yes |
+| No cells in the GEX object | all its VDJ cells (`VDJ_TO_BULK`) | yes | no |
+
+The report samplesheet gets a `has_gex` column (`yes` / `no`). In the consensus clustering, cells without GEX carry their TCR clusters but no cell state, so they are left out of every per-cell-state summary. `bridge/merge_cell_exports/cluster_export_cells.tsv` lists every cell with a `has_gex` flag. Within a library that has GEX, only the cells found in the object enter the analysis, as before.
 
 ## Workflow Levels
 
@@ -114,11 +123,11 @@ After the pipeline finishes, `TCRtoolkit` generates interactive HTML reports usi
  
 | Notebook | Rendered when | Description |
 |---|---|---|
-| `template_qc.qmd` (**QC & Run Info**) | sample | Run overview, sample statistics, diversity, overlap, productivity (computed before QC filtering), CDR3 length, richness and depth, V-gene PCA and outliers; chain-level checks show TRA and TRB for single-cell data and TRB for bulk. Single-cell runs add VDJ QC, chain pairing, receptor-to-GEX matching and the pseudobulk gate |
+| `template_qc.qmd` (**QC & Run Info**) | sample | Run overview, TCR tracking (where each sample's TCRs are lost between input and analysis, and per VDJ QC filter), sample statistics, diversity, overlap, productivity (computed before QC filtering), CDR3 length, richness and depth, V-gene PCA and outliers; chain-level checks show TRA and TRB for single-cell data and TRB for bulk. Single-cell runs add VDJ QC, chain pairing, receptor-to-GEX matching and the pseudobulk gate |
 | `template_details_sample.qmd` | sample | Per-sample repertoire composition, V/J gene usage (TRA and TRB for single-cell, TRB for bulk), generation probability and VDJdb; single-cell runs add clone rank abundance, cell states of clones, CoNGA and TCRi |
 | `template_details_compare.qmd` | sample + compare | Clonal dynamics (with the phenotypic fate of persistent clones, blood vs tissue and individual clone tracking for single-cell data, clone sizes over time for bulk), TCR sharing and generation probability, repertoire overlap |
 | `template_details_patient.qmd` | sample + patient | TCR sequence clustering: GIANA, GLIPH2 (`--use_gliph2`) and TCRdist3 (clusters and within-sample distance distributions), their comparison, and the consensus clusters; single-cell runs add clustering coverage by cell state and the consensus clusters' samples, cell states, CoNGA and TCRi |
-| `Master_Summary_Report.qmd` (**Master Summary**) | clonotype clustering ran (`--run_master_summary`) | Highest-impact repertoire findings (the Discovery Brief), the top clones tracked over time per patient, consensus clustering (all routes) and, with a GEX object, the cell-state analyses: expansion and clonal dynamics by cell state, CoNGA, TCRi, T-cell integration; then two additional sections: clonotype flows between sample compartments (e.g. tumour and blood) and clones shared with reference studies (with `--reference_samplesheet`) |
+| `Master_Summary_Report.qmd` (**Master Summary**) | clonotype clustering ran (`--run_master_summary`) | Highest-impact repertoire findings (the Discovery Brief), the top clones tracked over time per patient, consensus clustering (all routes) and, with a GEX object, the cell-state analyses: expansion and clonal dynamics by cell state, CoNGA, TCRi, T-cell integration; then two additional sections: clonotype flows between sample compartments (e.g. tumour and blood) and clones shared with reference studies (only with `--run_reference_match true`) |
 
 Each report is published to its own folder under `<outdir>/report/`:
 
@@ -161,6 +170,23 @@ Diversity, clone-size bins, overlap and clone sharing are computed once, by `REP
 
 The clone unit depends on the modality: bulk counts TRB clonotypes (reads/templates), and single-cell counts paired clones (`A:<CDR3a>|B:<CDR3b>`, cells), taken from `paired_clones.tsv` written by the route's bridge (`SC_TO_CDR3` or `VDJ_TO_BULK`), which define the clone identically. The public-clone analysis in `tcrsharing` uses TRB CDR3 because generation probability (OLGA) is defined per CDR3.
 
+### Selection test: sharing beyond chance (both modalities)
+
+Some CDR3β sequences are shared by many people simply because recombination makes them easily (high generation probability, P_gen). `SELECTION_TEST` (compare stage, on by default) asks, for every clonotype found in two or more subjects, whether it is shared by **more subjects than its P_gen predicts**, which points to selection by a common antigen. The null model is calibrated on a fixed set of sequences drawn from the OLGA human TRB model, shipped with the pipeline (`assets/olga/anchors_human_trb.tsv.gz`, rebuilt by `assets/olga/make_anchors.py`). Results appear in the compare report.
+
+- Subjects are the samplesheet's `patient` column; with fewer than `--selection_min_subjects` (default 3) the test reports itself as skipped.
+- Candidates are called at `--selection_fdr` (default 0.05). Turn the test off with `--run_selection_test false`.
+
+| Output | Contents |
+|---|---|
+| `selection/selection_test.tsv` | Clonotypes in ≥ 2 subjects: observed and expected sharing, P_gen, p- and q-value, call |
+| `selection/selection_summary.tsv` | Run-level summary (metric / value) |
+| `selection/selection_calibration.tsv` | The fitted calibration curve of the null |
+
+### VDJdb matching
+
+Clonotypes are matched to known antigen-specific receptors in VDJdb in the sample stage. The default is strict: exact CDR3β and the same V gene (`--vdjdb_search_scope 0,0,0`, `--vdjdb_v_match true`), because fuzzy matching without V agreement annotates about 65% of a healthy repertoire. Loosen it only if you accept many more false matches.
+
 ### Compartments, e.g. tumour and blood (both modalities)
 
 `COMPARTMENT_OVERLAP` (part of the compare stage) compares the clonotypes of each patient's compartments, named by the samplesheet column `--compartment_col` (default `origin`). Any compartment labels can be compared (tumour, blood, lymph node, CSF, other body fluids); common ones are harmonised (`PBMC`/`blood` to `Blood`, `tumor`/`TIL` to `Tumor`) and the rest are used as given. Clone counts are pooled per compartment over all of the patient's samples, and again per `--cohort_time_col` value where the patient was sampled in several compartments at the same time. The Master Summary draws them, in an additional section, as per-patient flow diagrams (clones shared with blood highlighted) with an overlap table. Without a compartment column, or with no patient sampled in two compartments, the tables are header-only and the report section says why.
@@ -173,9 +199,46 @@ The clone unit depends on the modality: bulk counts TRB clonotypes (reads/templa
 | `compartment/compartment_samples.tsv` | Per sample: patient, harmonised compartment, timepoint and cohort time |
 | `compartment/compartment_overlap_status.txt` | `ok`, or why the comparison was skipped |
 
+**How to use it.** Nothing needs switching on: add a compartment column to the samplesheet, with the same patient sampled in at least two compartments. For example, a GBM cohort with CSF and blood:
+
+```csv
+sample,file,patient,timepoint,origin
+P01_d0_CSF,data/P01_d0_CSF.tsv,P01,0,CSF
+P01_d0_PB,data/P01_d0_PB.tsv,P01,0,PBMC
+P01_d30_CSF,data/P01_d30_CSF.tsv,P01,30,CSF
+P01_d30_PB,data/P01_d30_PB.tsv,P01,30,PBMC
+```
+
+```yaml
+compartment_col: "origin"              # default; set it if your column has another name
+compartment_match_key: "junction_aa,v_call"
+run_master_summary: true               # the flow diagrams are drawn in the Master Summary
+```
+
+The tables are written whenever the compare stage runs. The Master Summary section, however, needs the Master Summary itself, which on bulk data runs only when clonotype clustering runs (`run_compare` plus `run_sample` and/or `run_patient`).
+
+> [!IMPORTANT]
+> **Sampling depth affects the overlap numbers.** CSF samples usually hold far fewer clones than blood, so the fraction of clones shared and the Jaccard index mostly reflect that difference in size. Morisita-Horn and the fraction of repertoire shared weight clones by frequency and are the more reliable measures for comparisons such as CSF vs blood.
+
 ### Cross-study reference comparison (optional, both modalities)
 
-With `--reference_samplesheet`, `REFERENCE_MATCH` looks for the run's clonotypes in external reference sets: earlier cohorts or trial iterations, or published clones of interest (tumour-reactive, antigen-specific). Without it the step does not run and nothing changes.
+This step is **off by default**. Turn it on with `--run_reference_match true` and a `--reference_samplesheet`; `REFERENCE_MATCH` then looks for the run's clonotypes in external reference sets: earlier cohorts or trial iterations, or published clones of interest (tumour-reactive, antigen-specific). Without both, the step does not run and nothing changes.
+
+To turn it on, add both parameters to `params.yml`:
+
+```yaml
+run_reference_match: true
+reference_samplesheet: "reference/reference_samplesheet.csv"
+reference_match_key: "junction_aa,v_call"   # or "junction_aa" to match on CDR3 alone
+```
+
+```csv
+study,file,label_cols
+prior_cohort,prior_cohort_airr.tsv,
+clones_of_interest,clones_of_interest.csv,Putative Target
+```
+
+Setting `--reference_samplesheet` without `--run_reference_match true` only prints a warning and skips the step; `--run_reference_match true` without a samplesheet stops the run.
 
 `--reference_samplesheet` is either a single reference table, or a CSV listing several:
 
@@ -200,6 +263,10 @@ After the cohort comparison, both modalities run the same chain: a per-cell (sin
 
 All three methods cluster per patient, over all of that patient's samples, and their clusters are mapped onto the rows of that patient only (matched on patient and CDR3β). TCRdist3 clusters are the connected components of the patient's distance matrix at `--tcrdist_radius`, with at least two distinct CDR3β. `TCRDIST3_MATRIX` computes the sparse matrix only out to that radius and cuts the clusters itself, writing `<patient>_tcrdist_cluster_map.tsv` (one row per clone: CDR3β, V gene, count, cluster, cluster size and edge count); `CLUSTER_TO_SC` and `CLUSTER_ROLLUP` read these maps, never the matrices. On the single-cell VDJ+GEX route CoNGA runs before the consensus and is a fourth method: each CoNGA hit clonotype (score < 1) is labelled by its (GEX cluster, TCR cluster) pair. Because the methods label clusters independently, the consensus does not compare labels: two clonotypes are linked when at least `--consensus_min_methods` methods (default 2) place them in the same cluster, and each connected group of linked clonotypes is one consensus cluster. `consensus_cluster_map.tsv` lists, per consensus cluster, its clonotypes, cells, the methods whose agreement built it (`consensus_methods`) and the member clusters of each method.
 
+### Clone plasticity (single-cell, VDJ+GEX route)
+
+`CLONAL_PLASTICITY` measures how much each clone's cell-state mix changes between successive timepoints (Jensen-Shannon divergence, 0 = same mix, 1 = no overlap), with bootstrap confidence intervals and two permutation tests: whether the clone changed at all over time, and whether it changed more than a random set of cells of the same size from the same timepoints (which discounts shifts of the whole population). Clones need at least `--plasticity_min_cells` cells (default 5) at both timepoints. Output: `clonal/plasticity/clonal_plasticity.tsv`, one row per patient, compartment, clone and timepoint pair. Turn it off with `--run_plasticity false`.
+
 With a GEX object (`--input_annotated_object`), `MASTER_SUMMARY` also renders `SC_GEX_Report.html` from `modules/scratch/MASTER_SUMMARY/_sc_gex.qmd` (cell-state map, composition by sample and condition, expansion and clone sharing by cell state, the top clones' cell states over time and on the map, one tab per patient, marker-gene expression of expanded cells, CoNGA, TCRi and consensus clusters by cell state), and the same section is appended to the Master Summary. Other routes get a short stub in its place.
 
 ## Results tables (with or without reports)
@@ -214,6 +281,8 @@ With a GEX object (`--input_annotated_object`), `MASTER_SUMMARY` also renders `S
 | `sample_overlap.tsv` | sample pair: Jaccard, Sørensen, Morisita-Horn |
 | `cells.tsv.gz` | cell (single-cell): state, clone, UMAP, CoNGA / TCRi / cluster calls |
 | `marker_expression.tsv` | gene × cell state × clone group (GEX route) |
+| `tcr_tracking.tsv` | sample: its TCRs from input to analysis. Single-cell: cells and contigs before / after VDJ QC, cells with no GEX barcode partner, alpha-only cells left out of the beta pseudobulk, pseudobulk QC gate, cells and clones analysed, the step that lost most. Bulk: clonotypes and molecules before / after the productive + CDR3 filter |
+| `vdj_qc_filter_attrition.tsv` | sample × VDJ QC filter (single-cell): contigs and cells left and removed by each filter, in order |
 
 On the GEX route `SC_MARKER_EXPRESSION` computes the marker-gene table from the Seurat object once; the Master Summary renders from it and never loads the object. The Master Summary's per-figure TSVs are off by default (`--write_figure_tables true` restores them).
 
@@ -229,7 +298,7 @@ On the GEX route `SC_MARKER_EXPRESSION` computes the marker-gene table from the 
 
 All parameters and their defaults are in `nextflow.config`. Supply non-default values in `params.yml`.
 
-**General**
+**General and stages**
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -237,28 +306,58 @@ All parameters and their defaults are in `nextflow.config`. Supply non-default v
 | `--outdir` | `out` | Output directory |
 | `--project_name` | `tcrtoolkit_<date>` | Run name used in the Master Summary |
 | `--run_sample` / `--run_compare` / `--run_patient` | `true` / `true` / `false` | Analysis stages (bulk; see Workflow Levels) |
+| `--timepoint_order` | — | Comma-separated timepoint order for the reports (default: numeric, else alphabetical) |
+| `--cohort_time_col` | `timepoint` | Samplesheet column with time comparable across patients (e.g. binned study days), used by figures spanning several patients (falls back to `timepoint`) |
+
+**Sample stage**
+
+| Parameter | Default | Description |
+|---|---|---|
+| `--vdjdb_search_scope` / `--vdjdb_v_match` / `--vdjdb_min_confidence` | `0,0,0` / `true` / `1` | VDJdb matching rule: edits allowed (substitutions, indels, total), V-gene agreement, minimum confidence. Loosening it sharply raises false matches |
+
+**Compare stage**
+
+| Parameter | Default | Description |
+|---|---|---|
+| `--run_selection_test` | `true` | Test clonotype sharing against the generative (OLGA) null |
+| `--selection_fdr` | `0.05` | FDR for calling selection candidates |
+| `--selection_min_subjects` | `3` | Fewest subjects for the selection test; below this it reports itself as skipped |
+| `--selection_anchors` | `assets/olga/anchors_human_trb.tsv.gz` | OLGA sequences that calibrate the selection test's null |
+| `--compartment_col` | `origin` | Samplesheet column naming each sample's compartment (e.g. CSF, blood, tumour) |
+| `--compartment_match_key` | `junction_aa,v_call` | Clone key for the compartment comparison (or `junction_aa`) |
+| `--compartment_top_n` | `15` | Clones per compartment drawn in the flow diagrams |
+| `--run_reference_match` | `false` | Turn on the cross-study comparison (off by default; needs `--reference_samplesheet`) |
+| `--reference_samplesheet` | — | Reference clonotype sets for the cross-study comparison |
+| `--reference_match_key` | `junction_aa,v_call` | Exact-match key for the reference comparison (or `junction_aa`) |
+
+**Clustering**
+
+| Parameter | Default | Description |
+|---|---|---|
 | `--use_gliph2` | `true` | GLIPH2 CDR3 motif clustering |
-| `--run_reports` | `true` | Render the HTML report notebooks |
 | `--run_clonotype_clustering` | `true` | Cluster-to-row mapping, consensus clustering and rollups |
 | `--consensus_min_methods` | `2` | Methods that must agree to link two clonotypes in a consensus cluster |
 | `--tcrdist_radius` | `24` | TCRdist3 distance radius for clusters, and the sparse matrix cutoff |
 | `--tcrdist_max_patient_clones` | `0` | Fail TCRdist3 early for a patient with more clones than this (0 = no limit) |
+
+**Reports and outputs**
+
+| Parameter | Default | Description |
+|---|---|---|
+| `--run_reports` | `true` | Render the HTML report notebooks |
+| `--run_master_summary` | `true` | Render the Master Summary |
 | `--run_results_export` | `true` | Write the core results tables to `results/` (also with `--run_reports false`) |
 | `--write_figure_tables` | `false` | Also write each Master Summary figure's data as its own TSV |
-| `--run_master_summary` | `true` | Render the Master Summary |
-| `--run_selection_test` / `--selection_fdr` | `true` / `0.05` | Test clonotype sharing against the generative null, and the FDR for calling selection candidates |
-| `--selection_min_subjects` | `3` | Fewest subjects for the selection test; below this it reports itself as skipped |
-| `--vdjdb_search_scope` / `--vdjdb_v_match` / `--vdjdb_min_confidence` | `0,0,0` / `true` / `1` | VDJdb matching rule: edits allowed, V-gene agreement, minimum confidence. Loosening it sharply raises false matches |
-| `--run_plasticity` / `--plasticity_min_cells` | `true` / `5` | Clone-level state change between timepoints (VDJ+GEX route), and the cells a clone needs at both timepoints |
-| `--timepoint_order` | — | Comma-separated timepoint order for the reports (default: numeric, else alphabetical) |
-| `--cohort_time_col` | `timepoint` | Samplesheet column with time comparable across patients (e.g. binned study days), used by figures spanning several patients (falls back to `timepoint`) |
-| `--compartment_col` | `origin` | Samplesheet column naming each sample's compartment (e.g. tumour, blood) |
-| `--compartment_match_key` | `junction_aa,v_call` | Clone key for the compartment comparison (or `junction_aa`) |
-| `--compartment_top_n` | `15` | Clones per compartment drawn in the flow diagrams |
-| `--reference_samplesheet` | — | Reference clonotype sets for the cross-study comparison (unset: not run) |
-| `--reference_match_key` | `junction_aa,v_call` | Exact-match key for the reference comparison (or `junction_aa`) |
+| `--quarto_heap_mb` | `16384` | JavaScript heap (MB) for rendering the Master Summary; raise it if rendering runs out of memory on a large cohort |
+
+**Resources and run tracking**
+
+| Parameter | Default | Description |
+|---|---|---|
 | `--container` | `ghcr.io/karchinlab/tcrtoolkit:main` | Main container image |
 | `--max_memory` / `--max_cpus` / `--max_time` | `768.GB` / `192` / `48.h` | Resource caps |
+| `--trace_report_suffix` | launch timestamp | Suffix of the trace, report and timeline files in `<outdir>/pipeline_info/` |
+| `--aws_queue` / `--aws_region` | — / `us-east-1` | AWS Batch queue and region for `-profile aws_spot` |
 
 **Bulk**
 
@@ -280,4 +379,6 @@ All parameters and their defaults are in `nextflow.config`. Supply non-default v
 | `--pseudobulk_qc_min_clones` / `--pseudobulk_qc_min_cells` | `25` / `50` | Pseudobulk QC gate |
 | `--pseudobulk_qc_mode` | `drop` | `drop` failing units or `hard_stop` the run |
 | `--run_conga` / `--run_tcri` | `true` / `true` | CoNGA and TCRi (VDJ+GEX route) |
+| `--run_plasticity` / `--plasticity_min_cells` | `true` / `5` | Clone plasticity between timepoints (VDJ+GEX route), and the cells a clone needs at both timepoints |
+| `--plasticity_n_boot` / `--plasticity_n_perm` | `1000` / `10000` | Bootstrap resamples and permutations for the plasticity intervals and tests |
 | `--sc_container` | `syedsazaidi/scratch-tcr:latest` | Container for the cell-level single-cell steps |

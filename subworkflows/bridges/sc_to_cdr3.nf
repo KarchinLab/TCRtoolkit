@@ -46,4 +46,5 @@ workflow SC_TO_CDR3_SW {
     sample_map
     concat_cdr3 = SC_TO_CDR3.out.concat_cdr3
     paired_clones = SC_TO_CDR3.out.paired_clones
+    cells_tracking = SC_TO_CDR3.out.cells_tracking   // cells in / out of the beta pseudobulk
 }

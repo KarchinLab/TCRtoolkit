@@ -252,6 +252,18 @@ the patient and compartment), `n_patients_with_cdr3`, `n_samples_with_cdr3` (pub
 one-sided), counts and frequencies before and after, `fold_change`, `p_value`, `q_value`
 (BH within the comparison).
 
+**tcr_tracking.tsv**: each sample's TCRs from the input to the analysed clonotype table
+(TCR_TRACKING). Single-cell: `vdj_input_contigs/cells` and `vdj_qc_contigs/cells` (VDJ QC),
+`vdj_qc_main_filter`, `pseudobulk_source` (`gex` or `vdj`), `cells_not_in_gex` (no GEX barcode
+partner), `cells_with_tcr`, `cells_no_trb` (alpha only, left out of the beta pseudobulk),
+`cells_trb`, `clones_trb`, `gate_units` / `gate_units_pass` (pseudobulk QC gate),
+`cells_analysed`, `clones_analysed`, `pct_cells_analysed`, `largest_loss_step`. Bulk:
+`input_clones`, `nonproductive_clones`, `missing_junction_clones`, `analysed_clones`,
+`input_count` / `analysed_count` (sum of `duplicate_count`) and their percentages.
+
+**vdj_qc_filter_attrition.tsv** (single-cell): one VDJ QC filter in one sample, in the order
+applied: `contigs` and `cells` left, `contigs_removed`, `cells_removed`, `pct_cells_remaining`.
+
 **sample_overlap.tsv**: one pair of samples: `n_shared`, `jaccard`, `sorensen`,
 `morisita_horn`, on the run's clone unit.
 
@@ -269,6 +281,7 @@ expression), `frac_expressing`.
 
 | Figure | Table | How |
 |---|---|---|
+| TCR tracking (QC & Run Info) | tcr_tracking.tsv, vdj_qc_filter_attrition.tsv | one row per sample / per sample x filter |
 | Clonality, diversity, Hill numbers per sample | samples.tsv | one value per sample |
 | Clone-size bins, rank-abundance | clones.tsv.gz | `frequency` per sample |
 | Repertoire overlap heatmaps | sample_overlap.tsv | pivot `sample_a` x `sample_b` |
@@ -317,6 +330,9 @@ def main():
     write(read(find(a.indir, "overlap_samples.tsv")), "sample_overlap.tsv", "sample pair")
     write(build_cells(a), "cells.tsv.gz", "cell")
     write(read(a.markers), "marker_expression.tsv", "gene x cell state x clone group")
+    write(read(find(a.indir, "tcr_tracking.tsv")), "tcr_tracking.tsv", "sample")
+    write(read(find(a.indir, "vdj_qc_filter_attrition.tsv")), "vdj_qc_filter_attrition.tsv",
+          "sample x VDJ QC filter")
 
     inv = "\n".join(f"| `{n}` | {u} | {r} |" for n, u, r in written) or "| (none) | | |"
     with open(os.path.join(a.outdir, "README.md"), "w") as fh:

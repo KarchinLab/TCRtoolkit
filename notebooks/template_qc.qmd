@@ -123,6 +123,8 @@ concat_df = pd.read_csv(concat_file, sep='\t')
 ```
 {{< include ./_qc_overview.qmd >}}
 
+{{< include ./_qc_tracking.qmd >}}
+
 # Technical QC & Biological Relevance {#sec-qc-bio}
 
 Metrics that expose technical problems but can also carry biological meaning, such as clonal

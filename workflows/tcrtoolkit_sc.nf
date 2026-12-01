@@ -9,13 +9,18 @@
  *
  *   Full SC   (--input_annotated_object provided):
  *     VDJ_QC → TCELL_INTEGRATION → SC_TO_CDR3 (phenotype pseudobulk)
+ *            + VDJ_TO_BULK for libraries with no cells in the GEX object
  *            → PSEUDOBULK_QC → ANNOTATE
- *            → SAMPLE + PATIENT + COMPARE + report notebooks   (shared engine)
+ *            → SAMPLE + PATIENT + COMPARE + report notebooks   (shared engine, every library)
  *            → CONGA                                            (GEX-only)
+ *            → MERGE_CELL_EXPORTS (GEX cells + VDJ-only cells)
  *            → CLUSTER_TO_SC → CONSENSUS → CLUSTER_ROLLUP       (shared, on the Seurat;
  *                                                                consensus adds CoNGA)
  *            → TCRI                                             (GEX-only)
  *            → MASTER_SUMMARY (full)
+ *     Libraries without GEX get every TCR-only analysis (generation probability, sharing,
+ *     GIANA / GLIPH2 / TCRdist3, consensus, dynamics, compartments); the GEX analyses
+ *     (cell states, CoNGA, TCRi, plasticity, marker expression) cover the GEX libraries.
  *
  *   VDJ-only  (--input_annotated_object absent):
  *     VDJ_QC → VDJ_TO_BULK (pseudobulk from contigs)
@@ -42,9 +47,11 @@ include { SC_REPORT_SAMPLESHEET } from '../modules/bridges/sc_report_samplesheet
 include { CLONAL_PLASTICITY } from '../modules/bridges/clonal_plasticity.nf'
 include { REPORT_BUNDLE }        from '../modules/bridges/report_bundle.nf'
 include { BULK_TO_EXPORT }       from '../modules/bridges/bulk_to_export.nf'
+include { MERGE_CELL_EXPORTS }   from '../modules/bridges/merge_cell_exports.nf'
 include { MERGE_VDJ_OBJECT }     from '../modules/bridges/merge_vdj_object.nf'
 include { SC_MARKER_EXPRESSION } from '../modules/bridges/sc_marker_expression.nf'
 include { RESULTS_EXPORT }       from '../modules/local/export_results.nf'
+include { TCR_TRACKING }         from '../modules/local/tcr_tracking.nf'
 
 // ── Shared bulk-TCR analysis engine (main/local — unchanged behavior) ─────
 include { PSEUDOBULK_QC_SW }  from '../subworkflows/local/pseudobulk_qc.nf'
@@ -62,7 +69,8 @@ def enabled(x) { x == null || x == true }
 def resultsInputs(ch) {
     def names = ['clonotypes.csv', 'expanded_clones_summary.csv', 'contracting_clones_summary.csv',
                  'detailed_comparisons_expansion.csv', 'detailed_comparisons_contraction.csv',
-                 'sample_stats.csv', 'overlap_samples.tsv', 'olga_pgen.tsv', 'concatenated_cdr3_sorted.tsv']
+                 'sample_stats.csv', 'overlap_samples.tsv', 'olga_pgen.tsv', 'concatenated_cdr3_sorted.tsv',
+                 'tcr_tracking.tsv', 'vdj_qc_filter_attrition.tsv']
     ch.flatten().filter { f -> f.name in names || f.name.endsWith('.vdjmatch.txt') }
         .unique { f -> f.name }.collect(sort: true).ifEmpty([])
 }
@@ -118,18 +126,34 @@ workflow TCRTOOLKIT_SC {
 
     // ── Step 2: pseudobulk → clonotype table (route-specific source) ──────
     def sc_samplesheet = nofile
+    def vdj_only_cells = channel.value(nofile)   // VDJ+GEX route: cells of libraries without GEX
     if (vdjOnly) {
-        VDJ_TO_BULK_SW( vdj_qc_out.contigs_after_qc )
+        VDJ_TO_BULK_SW( vdj_qc_out.contigs_after_qc, channel.value(nofile) )
         pseudobulk_map = VDJ_TO_BULK_SW.out.sample_map
         sc_samplesheet = VDJ_TO_BULK_SW.out.samplesheet_utf8
         paired_clones  = VDJ_TO_BULK_SW.out.paired_clones
+        pseudobulk_cells = VDJ_TO_BULK_SW.out.cells_tracking
     } else {
         tcell_out = TCELL_INTEGRATION_SW(
             vdj_qc_out.contigs_after_qc, ch_annotated_obj, ch_project_name
         )
         SC_TO_CDR3_SW( tcell_out.export_cells )
+
+        // Libraries with no cells in the GEX object are left out of TCELL_INTEGRATION's
+        // export. Pseudobulk them from their VDJ contigs instead, so they still run through
+        // every TCR-only analysis; the GEX export says which libraries it already covers.
+        VDJ_TO_BULK_SW( vdj_qc_out.contigs_after_qc, tcell_out.export_cells )
         pseudobulk_map = SC_TO_CDR3_SW.out.sample_map
+            .mix(VDJ_TO_BULK_SW.out.sample_map.map { meta, f -> [meta + [phenotype: ''], f] })
+        // Both write sample / clone_id / n_cells; stack them under one header.
         paired_clones  = SC_TO_CDR3_SW.out.paired_clones
+            .mix(VDJ_TO_BULK_SW.out.paired_clones)
+            .collectFile(name: 'paired_clones.tsv', keepHeader: true, skip: 1, sort: { f -> f.name })
+        vdj_only_cells = VDJ_TO_BULK_SW.out.cells_export.ifEmpty(nofile)
+        // Cells in / out of the beta pseudobulk: GEX libraries and libraries without GEX.
+        pseudobulk_cells = SC_TO_CDR3_SW.out.cells_tracking
+            .mix(VDJ_TO_BULK_SW.out.cells_tracking)
+            .collectFile(name: 'pseudobulk_cells.tsv', keepHeader: true, skip: 1, sort: { f -> f.name })
     }
 
     // ── Step 2b: merged per-cell TCR object, pre- and post-QC ─────────────
@@ -216,8 +240,11 @@ workflow TCRTOOLKIT_SC {
             CLONAL_PLASTICITY( tcell_out.export_cells, report_samplesheet )
             tcell_tables = tcell_tables.mix(CLONAL_PLASTICITY.out.table)
         }
+        // Cluster mapping and consensus cover every library: GEX cells plus the cells of
+        // libraries without GEX (no cell state). Cell-state analyses keep the GEX export.
+        MERGE_CELL_EXPORTS( tcell_out.export_cells, vdj_only_cells )
     }
-    def cluster_export = vdjOnly ? BULK_TO_EXPORT.out.export_cells : tcell_out.export_cells
+    def cluster_export = vdjOnly ? BULK_TO_EXPORT.out.export_cells : MERGE_CELL_EXPORTS.out.export_cells
 
     // CoNGA needs only the T-cell Seurat (not the sequence clusters), so it runs first: its
     // hit clusters are the fourth method of the consensus on this route.
@@ -270,11 +297,29 @@ workflow TCRTOOLKIT_SC {
         marker_table = SC_MARKER_EXPRESSION.out.table
     }
 
+    // Each sample's TCRs from the contigs to the analysed clonotype table, for results/
+    // and the QC & Run Info report.
+    def tcr_tracking = channel.empty()
+    if (enabled(params.run_results_export) || enabled(params.run_reports)) {
+        TCR_TRACKING(
+            channel.empty().mix(
+                vdj_qc_out.qc_tables.flatten().filter { f ->
+                    f.name in ['qc_filter_attrition.tsv', 'vdj_qc_summary_before_after.tsv'] },
+                pseudobulk_cells,
+                PSEUDOBULK_QC_SW.out.qc_summary
+            ).collect(sort: true).ifEmpty([]),
+            params.sample_sheet ? file(params.sample_sheet) : nofile,
+            'singlecell'
+        )
+        tcr_tracking = TCR_TRACKING.out.tracking.mix(TCR_TRACKING.out.attrition)
+    }
+
     // results/: the core tables every report figure is drawn from, written with or
     // without the report notebooks.
     if (enabled(params.run_results_export)) {
         RESULTS_EXPORT(
             resultsInputs(channel.empty().mix(
+                tcr_tracking,
                 BULKTCR_ANALYSIS.out.clonal_dynamics_files,
                 BULKTCR_ANALYSIS.out.sample_stats,
                 BULKTCR_ANALYSIS.out.repertoire_tables,
@@ -304,7 +349,9 @@ workflow TCRTOOLKIT_SC {
     def discovery_md = channel.empty()
     if (enabled(params.run_reports)) {
         REPORT_BUNDLE(
-            cluster_export.mix(rep_export).unique().collect(),
+            // The notebooks' per-cell base table: the GEX export on the full route (cell
+            // states), the synthetic export on the VDJ-only route; consensus labels join on.
+            (vdjOnly ? cluster_export : tcell_out.export_cells).mix(rep_export).unique().collect(),
             // Per-sample summaries only - the contig-level tables are large and unused.
             vdj_qc_out.qc_tables.flatten()
                 .filter { f -> !(f.name.startsWith('contigs_') || f.name == 'clonotypes_all.tsv') }
@@ -312,7 +359,8 @@ workflow TCRTOOLKIT_SC {
             channel.empty().mix(PSEUDOBULK_QC_SW.out.qc_summary, PSEUDOBULK_QC_SW.out.v_family)
                 .collect().ifEmpty([]),
             channel.empty()
-                .mix(BULKTCR_ANALYSIS.out.sample_stats, BULKTCR_ANALYSIS.out.v_family, BULKTCR_ANALYSIS.out.j_family)
+                .mix(BULKTCR_ANALYSIS.out.sample_stats, BULKTCR_ANALYSIS.out.v_family, BULKTCR_ANALYSIS.out.j_family,
+                     tcr_tracking)
                 .collect().ifEmpty([]),
             BULKTCR_ANALYSIS.out.shared_cdr3.mix(BULKTCR_ANALYSIS.out.selection_files).flatten().collect().ifEmpty([]),
             repertoire_tables.flatten().collect().ifEmpty([]),

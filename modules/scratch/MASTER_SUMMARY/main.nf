@@ -28,7 +28,7 @@ process MASTER_SUMMARY {
       path tcri_tables,       stageAs: 'intables/tcri/*'
       path clonal_tables,     stageAs: 'intables/clonal/*'
       // COMPARTMENT_OVERLAP (compartment flow section) and REFERENCE_MATCH (cross-study
-      // section); empty lists when compare did not run / no --reference_samplesheet.
+      // section); empty lists when compare did not run / the reference comparison is off.
       path compartment_tables, stageAs: 'intables/compartment/*'
       path reference_tables,   stageAs: 'intables/reference/*'
 

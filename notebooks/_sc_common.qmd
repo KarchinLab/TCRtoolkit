@@ -214,7 +214,18 @@ if _cells is not None and 'cell_id' in _cells.columns:
         c['conga_hit'] = pd.to_numeric(c['conga_score'], errors='coerce') < 1
     sc_cells = c
 
-sc_tcr = sc_cells[sc_cells['has_tcr']] if sc_cells is not None else None
+# Libraries without GEX on the VDJ+GEX route: their cells (has_gex FALSE) have no cell
+# state or embedding, so the cell-level sections use only the libraries in the GEX
+# object. The TCR-level sections of the report still cover every library.
+sc_vdj_only_samples = []
+if sc_cells is not None and sc_has_gex:
+    if 'has_gex' in sc_cells.columns:
+        sc_cells = sc_cells[sc_bool(sc_cells['has_gex'])].copy()
+    sc_vdj_only_samples = sorted(set(sc_meta['base_sample']) - set(sc_cells['sample']))
+    # Patient tabs and loops: only patients with cells in the GEX object.
+    sc_patients = [p for p in sc_patients if p in set(sc_cells[subject_col])]
+
+sc_tcr =sc_cells[sc_cells['has_tcr']] if sc_cells is not None else None
 sc_has_annot = sc_tcr is not None and sc_tcr['annot'].nunique() > 1
 sc_has_emb = sc_cells is not None and 'emb_1' in sc_cells.columns
 sc_has_conga = sc_cells is not None and 'conga_hit' in sc_cells.columns and sc_cells['conga_score'].notna().any()

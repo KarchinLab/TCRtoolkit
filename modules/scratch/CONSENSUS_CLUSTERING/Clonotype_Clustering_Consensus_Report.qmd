@@ -506,6 +506,35 @@ if (!is.null(export_cells_main) && "cell_id" %in% colnames(export_cells_main)) {
     select(-ends_with(".main"))
 }
 
+# VDJ+GEX route: cells of libraries with no cells in the GEX object are in the export
+# (has_gex FALSE) but not in the Seurat, so the table built from its metadata misses them.
+# Add them: they carry TCR clusters and take part in the consensus, with no cell state
+# (annot NA, so the per-annotation summaries below leave them out).
+if (has_seurat && !is.null(export_cells_main) && "cell_id" %in% colnames(export_cells_main)) {
+  vdj_only_rows <- export_cells_main %>%
+    mutate(cell_id = as.character(cell_id)) %>%
+    filter(!cell_id %in% export_cells$cell_id)
+  if (nrow(vdj_only_rows) > 0) {
+    col_or_na <- function(d, x) if (x %in% colnames(d)) as.character(d[[x]]) else NA_character_
+    vdj_only_rows <- tibble(
+      cell_id    = vdj_only_rows$cell_id,
+      sample     = col_or_na(vdj_only_rows, "sample"),
+      patient    = col_or_na(vdj_only_rows, "patient"),
+      condition  = col_or_na(vdj_only_rows, "condition"),
+      timepoint  = col_or_na(vdj_only_rows, "timepoint"),
+      annot      = NA_character_,
+      clone_id   = col_or_na(vdj_only_rows, "clone_id"),
+      clone_size = suppressWarnings(as.numeric(col_or_na(vdj_only_rows, "clone_size"))),
+      has_tcr    = as.logical(toupper(col_or_na(vdj_only_rows, "has_tcr"))),
+      paired_tcr = as.logical(toupper(col_or_na(vdj_only_rows, "paired_tcr")))
+    )
+    message(sprintf("[CONSENSUS] adding %d cells from %d librar%s without GEX",
+                    nrow(vdj_only_rows), dplyr::n_distinct(vdj_only_rows$sample),
+                    if (dplyr::n_distinct(vdj_only_rows$sample) == 1) "y" else "ies"))
+    export_cells <- bind_rows(export_cells, vdj_only_rows)
+  }
+}
+
 if (!is.null(gliph_export_tbl) && "cell_id" %in% colnames(gliph_export_tbl)) {
   gliph_tbl2 <- gliph_export_tbl %>%
     mutate(cell_id = as.character(cell_id)) %>%

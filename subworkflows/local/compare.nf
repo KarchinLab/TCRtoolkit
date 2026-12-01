@@ -54,9 +54,17 @@ workflow COMPARE {
         samplesheet
     )
 
-    // Optional cross-study comparison against external reference clonotype sets.
+    // Optional cross-study comparison against external reference clonotype sets: off by
+    // default, opt in with --run_reference_match true plus --reference_samplesheet.
     def ch_reference_tables = channel.value([])
-    if (params.reference_samplesheet) {
+    def run_reference = params.run_reference_match?.toString()?.toBoolean() ?: false
+    if (run_reference && !params.reference_samplesheet) {
+        error("--run_reference_match true needs --reference_samplesheet (the reference clonotype sets to compare against).")
+    }
+    if (!run_reference && params.reference_samplesheet) {
+        log.warn("--reference_samplesheet is set but --run_reference_match is false: the cross-study comparison is skipped.")
+    }
+    if (run_reference) {
         def ref_sheet = file(params.reference_samplesheet, checkIfExists: true)
         def ref_files = isReferenceSheet(ref_sheet)
             ? channel.fromPath(ref_sheet)

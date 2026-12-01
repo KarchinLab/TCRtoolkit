@@ -65,6 +65,10 @@ params:
   # a view of the core tables RESULTS_EXPORT writes to results/ (see results/README.md).
   write_figure_tables: false
   base_size: 12
+  # Passed to every Master Summary notebook; used only by the compartment section of
+  # Master_Summary_Report.qmd. Declared here so quarto accepts them.
+  cohort_time_col: "timepoint"
+  compartment_top_n: 15
 ---
 
 {{< include ./_ms_setup.qmd >}}

@@ -26,6 +26,9 @@ Outputs:
     unit_map.csv                — unit -> sample/patient/phenotype/file (for meta building)
     paired_clones.tsv           — unit, clone_id (A:<CDR3a>|B:<CDR3b>), n_cells: the
                                   single-cell clone unit REPERTOIRE_METRICS works on
+    pseudobulk_cells.tsv        — unit, sample, source, n_cells_tcr, n_cells_no_trb,
+                                  n_cells_trb, n_clones_trb: cells entering and leaving the
+                                  beta-chain pseudobulk (read by TCR_TRACKING)
 """
 
 import sys
@@ -59,6 +62,20 @@ def write_paired_clones(df):
         cells = cells[df.loc[cells.index, 'has_tcr'].astype(str).str.upper().isin(['TRUE', '1'])]
     (cells.groupby(['sample', 'clone_id']).size().reset_index(name='n_cells')
           .to_csv('paired_clones.tsv', sep='\t', index=False))
+
+
+TRACK_COLS = ['unit', 'sample', 'source', 'n_cells_tcr', 'n_cells_no_trb', 'n_cells_trb', 'n_clones_trb']
+
+
+def has_receptor(df):
+    """Cells of the export that carry a receptor (the export also lists GEX cells without one)."""
+    if 'has_tcr' in df.columns:
+        return df['has_tcr'].astype(str).str.upper().isin(['TRUE', '1'])
+    mask = pd.Series(False, index=df.index)
+    for c in ('cdr3a', 'cdr3b', 'junction_aa'):
+        if c in df.columns:
+            mask |= df[c].notna() & (df[c].astype(str).str.strip() != '')
+    return mask
 
 
 def main():
@@ -106,6 +123,10 @@ def main():
 
     write_paired_clones(df)
 
+    # Cells with a receptor per unit, before the beta-chain filter below drops alpha-only cells.
+    unit_sample = df.groupby('unit')['sample'].first().astype(str)
+    n_tcr = df[has_receptor(df)].groupby('unit').size().rename('n_cells_tcr')
+
     # Keep only cells with a valid beta CDR3
     df = df[df['junction_aa'].notna() & (df['junction_aa'] != '') & (df['junction_aa'] != 'None')]
     print(f"[SC_TO_CDR3] {len(df)} cells with valid junction_aa across "
@@ -145,6 +166,16 @@ def main():
 
     if not all_frames:
         raise ValueError("[SC_TO_CDR3] No clonotypes found after filtering.")
+
+    n_trb = df.groupby('unit').size().rename('n_cells_trb')
+    n_clones = pd.Series({f['sample'].iat[0]: len(f) for f in all_frames}, name='n_clones_trb', dtype=int)
+    track = (pd.concat([n_tcr, n_trb, n_clones], axis=1).rename_axis('unit').reset_index())
+    track['sample'] = track['unit'].map(unit_sample)
+    for c in ('n_cells_tcr', 'n_cells_trb', 'n_clones_trb'):
+        track[c] = track[c].fillna(0).astype(int)
+    track['n_cells_no_trb'] = (track['n_cells_tcr'] - track['n_cells_trb']).clip(lower=0)
+    track['source'] = 'gex'
+    track[TRACK_COLS].to_csv('pseudobulk_cells.tsv', sep='\t', index=False)
 
     concat = pd.concat(all_frames, ignore_index=True)
     concat.to_csv('concat_cdr3.tsv', sep='\t', index=False)

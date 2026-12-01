@@ -1,3 +1,4 @@
+{{< include ./_report_bundle.qmd >}}
 {{< include ./_sc_common.qmd >}}
 
 ## Cell states over time and across compartments {#sec-sc-compare}

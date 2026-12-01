@@ -208,11 +208,16 @@
       "fa_icon": "fas fa-exchange-alt",
       "description": "Optional comparison of this run's clonotypes with external reference clonotype sets (earlier cohorts, published tumour-reactive or antigen-specific clones).",
       "properties": {
+        "run_reference_match": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compare this run's clonotypes with external reference sets. Off by default; needs --reference_samplesheet."
+        },
         "reference_samplesheet": {
           "type": "string",
           "format": "file-path",
           "exists": true,
-          "description": "CSV with columns study,file (optional: cdr3_col,v_col,count_col,freq_col,label_cols,patient_col) listing reference clone tables, or a single reference table (AIRR TSV or any CSV/TSV with a CDR3 amino-acid column). Unset: the step does not run."
+          "description": "CSV with columns study,file (optional: cdr3_col,v_col,count_col,freq_col,label_cols,patient_col) listing reference clone tables, or a single reference table (AIRR TSV or any CSV/TSV with a CDR3 amino-acid column). Used only with --run_reference_match true."
         },
         "reference_match_key": {
           "type": "string",

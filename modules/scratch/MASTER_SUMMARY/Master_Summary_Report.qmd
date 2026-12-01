@@ -260,7 +260,7 @@ itable(cons_clusters, pageSize = 10)
 
 <!-- Additional sections, after the existing ones: clonotype sharing between sample
      compartments (COMPARTMENT_OVERLAP), and the optional cross-study comparison
-     (REFERENCE_MATCH; absent without --reference_samplesheet). -->
+     (REFERENCE_MATCH; off by default, absent without --run_reference_match true). -->
 {{< include ./_ms_compartment.qmd >}}
 
 {{< include ./_ms_reference.qmd >}}

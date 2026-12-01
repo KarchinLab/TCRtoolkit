@@ -69,6 +69,10 @@ def main():
                               .groupby("sample")[src].agg(lambda v: v.mode().iloc[0]))
                 fill = base.map(per_sample).fillna("")
                 out[col] = out[col].where(out[col] != "", fill)
+            # Which libraries have cells in the GEX object (the export is GEX-only): the rest
+            # get the TCR-only analyses and are absent from the cell-state ones.
+            gex_samples = set(cells["sample"].dropna().astype(str))
+            out["has_gex"] = base.isin(gex_samples).map({True: "yes", False: "no"})
 
     # Fallbacks the notebooks need non-empty: patient groups per-subject tabs, alias labels
     # every plot, origin splits tissue/blood panels. Phenotype units keep their suffix in

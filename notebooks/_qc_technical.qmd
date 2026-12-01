@@ -15,6 +15,7 @@ on the VDJ-only and bulk routes, and for the single-cell QC modules on bulk data
 _mods = {
     "VDJ QC": rb_read('vdj_qc', 'vdj_qc_per_sample_compact.tsv'),
     "Pseudobulk QC": rb_read('pseudobulk', 'pseudobulk_qc_summary.csv'),
+    "TCR tracking": rb_read('sample', 'tcr_tracking.tsv'),
     "Sample statistics": rb_read('sample', 'sample_stats.csv'),
     "Clonotype sharing": rb_read('compare', 'cdr3_sharing.tsv'),
     "GIANA": rb_read('rollup', 'giana_summary_rollup.tsv'),

@@ -837,6 +837,11 @@ cat(sprintf(">>> Proceeding with %d matched sample(s): %s\n", length(matched_sam
 if (length(vdj_only_samples) > 0) {
   cat(sprintf("\nWARNING: %d VDJ sample(s) have no matching GEX data and will be excluded: %s\n",
               length(vdj_only_samples), fmt(vdj_only_samples)))
+  # Drop them here: their barcodes can never be in the object, so keeping them would pull
+  # the barcode-overlap checks below the thresholds. They get the TCR-only analyses
+  # through VDJ_TO_BULK instead.
+  combined <- combined[names(combined) %in% matched_samples]
+  contigs_all_post <- contigs_all_post[as.character(contigs_all_post$sample) %in% matched_samples, ]
 }
 if (length(gex_only_samples) > 0) {
   cat(sprintf("\nNOTE: %d GEX sample(s) have no VDJ data. TCR metrics will be NA for these cells: %s\n",

@@ -593,26 +593,44 @@ contigs_all_pre <- contigs_all_pre %>%
     has_frame_issue = ifelse(is.na(cdr3_nt), FALSE, nchar(cdr3_nt) %% 3 != 0)
   )
 
+# Contigs and cells left per sample after each filter, in the order applied, so the report
+# (and the run's tcr_tracking table) can say which filter removed what. A filter that is
+# switched off, or whose column is absent, is still listed and removes nothing.
+attrition_log <- list()
+log_step <- function(x, step) {
+  attrition_log[[length(attrition_log) + 1]] <<- x %>%
+    group_by(sample) %>%
+    summarise(contigs = n(), cells = n_distinct(barcode), .groups = "drop") %>%
+    mutate(step = step)
+  x
+}
+
 contigs_all_post <- contigs_all_pre %>%
   {
-    x <- .
+    x <- log_step(., "input")
     if (params$require_productive && "productive" %in% names(x)) {
       x <- x %>% filter(productive)
     }
+    x <- log_step(x, "productive")
     if (params$require_high_conf && "high_confidence" %in% names(x)) {
       x <- x %>% filter(high_confidence)
     }
+    x <- log_step(x, "high_confidence")
     if (params$require_full_length && "full_length" %in% names(x)) {
       x <- x %>% filter(full_length)
     }
+    x <- log_step(x, "full_length")
     if ("umis" %in% names(x)) {
       x <- x %>% filter(is.na(umis) | umis >= params$min_umis)
     }
+    x <- log_step(x, "min_umis")
     if ("reads" %in% names(x)) {
       x <- x %>% filter(is.na(reads) | reads >= params$min_reads)
     }
+    x <- log_step(x, "min_reads")
 
     x <- x %>% filter(!is.na(cdr3), cdr3 != "")
+    x <- log_step(x, "cdr3_present")
 
     if (isTRUE(params$drop_stop_or_frames)) {
       x <- x %>% filter(!grepl("\\*", cdr3))
@@ -620,12 +638,14 @@ contigs_all_post <- contigs_all_pre %>%
         x <- x %>% filter(is.na(cdr3_nt) | nchar(cdr3_nt) %% 3 == 0)
       }
     }
+    x <- log_step(x, "no_stop_or_frameshift")
 
     x <- x %>%
       filter(
         nchar(cdr3) >= params$cdr3_aa_min,
         nchar(cdr3) <= params$cdr3_aa_max
       )
+    x <- log_step(x, "cdr3_length")
 
     if (isTRUE(params$keep_one_per_chain)) {
       order_vars <- intersect(c("umis", "reads"), names(x))
@@ -639,6 +659,7 @@ contigs_all_post <- contigs_all_pre %>%
         x <- x %>% distinct(sample, barcode, chain, .keep_all = TRUE)
       }
     }
+    x <- log_step(x, "one_contig_per_chain")
 
     x
   }
@@ -649,6 +670,7 @@ if (!isTRUE(params$keep_dual_alpha)) {
     filter(!(chain == "TRA" & row_number() > 1)) %>%
     ungroup()
 }
+contigs_all_post <- log_step(contigs_all_post, "single_alpha")
 
 if (!isTRUE(params$keep_dual_beta)) {
   contigs_all_post <- contigs_all_post %>%
@@ -656,6 +678,7 @@ if (!isTRUE(params$keep_dual_beta)) {
     filter(!(chain == "TRB" & row_number() > 1)) %>%
     ungroup()
 }
+contigs_all_post <- log_step(contigs_all_post, "single_beta")
 
 if (isTRUE(params$keep_paired_only)) {
   if (effective_chain_mode == "T-AB") {
@@ -670,6 +693,25 @@ if (isTRUE(params$keep_paired_only)) {
       ungroup()
   }
 }
+contigs_all_post <- log_step(contigs_all_post, "paired_only")
+
+# Long table: one row per sample x filter step. Samples a step empties get zeros.
+attrition_steps <- c("input", "productive", "high_confidence", "full_length", "min_umis",
+                     "min_reads", "cdr3_present", "no_stop_or_frameshift", "cdr3_length",
+                     "one_contig_per_chain", "single_alpha", "single_beta", "paired_only")
+qc_filter_attrition <- bind_rows(attrition_log) %>%
+  tidyr::complete(sample = unique(contigs_all_pre$sample),
+                  step = attrition_steps,
+                  fill = list(contigs = 0L, cells = 0L)) %>%
+  mutate(step_order = match(step, attrition_steps)) %>%
+  arrange(sample, step_order) %>%
+  group_by(sample) %>%
+  mutate(contigs_removed = lag(contigs, default = first(contigs)) - contigs,
+         cells_removed   = lag(cells,   default = first(cells))   - cells,
+         pct_cells_remaining = 100 * cells / pmax(1L, first(cells))) %>%
+  ungroup() %>%
+  select(sample, step_order, step, contigs, cells, contigs_removed, cells_removed,
+         pct_cells_remaining)
 ```
 
 
@@ -910,6 +952,7 @@ save_table_safe(contigs_all_post, "contigs_after_qc.tsv")
 save_table_safe(removed, "contigs_removed_by_qc.tsv")
 save_table_safe(qc_summary, "vdj_qc_summary_before_after.tsv")
 save_table_safe(qc_retention, "qc_contigs_before_after_summary.tsv")
+save_table_safe(qc_filter_attrition, "qc_filter_attrition.tsv")
 # Productive fraction per sample and chain, on the contigs as read (before any QC filter):
 # the filters keep productive contigs only, so after them the fraction is always 100%.
 productivity_before_qc <- contigs_all_pre %>%

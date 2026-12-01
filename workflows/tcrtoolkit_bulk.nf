@@ -16,6 +16,7 @@ include { MASTER_SUMMARY_SW }   from '../subworkflows/scratch/master_summary'
 include { REPORT }              from '../subworkflows/local/report'
 include { REPORT_BUNDLE }       from '../modules/bridges/report_bundle'
 include { RESULTS_EXPORT }      from '../modules/local/export_results'
+include { TCR_TRACKING }        from '../modules/local/tcr_tracking'
 
 def enabled(x) { x == null || x == true }
 
@@ -24,7 +25,8 @@ def enabled(x) { x == null || x == true }
 def resultsInputs(ch) {
     def names = ['clonotypes.csv', 'expanded_clones_summary.csv', 'contracting_clones_summary.csv',
                  'detailed_comparisons_expansion.csv', 'detailed_comparisons_contraction.csv',
-                 'sample_stats.csv', 'overlap_samples.tsv', 'olga_pgen.tsv', 'concatenated_cdr3_sorted.tsv']
+                 'sample_stats.csv', 'overlap_samples.tsv', 'olga_pgen.tsv', 'concatenated_cdr3_sorted.tsv',
+                 'tcr_tracking.tsv']
     ch.flatten().filter { f -> f.name in names || f.name.endsWith('.vdjmatch.txt') }
         .unique { f -> f.name }.collect(sort: true).ifEmpty([])
 }
@@ -148,11 +150,23 @@ workflow TCRTOOLKIT_BULK {
                 consensus_report = CLONOTYPE_CLUSTERING.out.consensus_report
             }
 
+            // --- Each sample's clonotypes and molecules before / after the productive filter ---
+            def tcr_tracking = channel.empty()
+            if (enabled(params.run_results_export) || run_reports) {
+                TCR_TRACKING(
+                    ANNOTATE_INGEST.out.pre_filter_stats_all.collect(),
+                    channel.value(file(params.samplesheet)),
+                    'bulk'
+                )
+                tcr_tracking = TCR_TRACKING.out.tracking
+            }
+
             // --- results/: the core tables every report figure is drawn from ---
             // Written with or without the report notebooks (--run_reports false).
             if (enabled(params.run_results_export)) {
                 RESULTS_EXPORT(
                     resultsInputs(channel.empty().mix(
+                        tcr_tracking,
                         BULKTCR_ANALYSIS.out.clonal_dynamics_files,
                         BULKTCR_ANALYSIS.out.sample_stats,
                         BULKTCR_ANALYSIS.out.repertoire_tables,
@@ -176,7 +190,8 @@ workflow TCRTOOLKIT_BULK {
                     rep_export.collect().ifEmpty([]),
                     channel.value([]), channel.value([]),
                     channel.empty()
-                        .mix(BULKTCR_ANALYSIS.out.sample_stats, BULKTCR_ANALYSIS.out.v_family, BULKTCR_ANALYSIS.out.j_family)
+                        .mix(BULKTCR_ANALYSIS.out.sample_stats, BULKTCR_ANALYSIS.out.v_family, BULKTCR_ANALYSIS.out.j_family,
+                             tcr_tracking)
                         .collect().ifEmpty([]),
                     BULKTCR_ANALYSIS.out.shared_cdr3.mix(BULKTCR_ANALYSIS.out.selection_files).flatten().collect().ifEmpty([]),
                     BULKTCR_ANALYSIS.out.repertoire_tables.flatten().collect().ifEmpty([]),

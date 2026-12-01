@@ -31,6 +31,15 @@ the shared clones, the fraction of each compartment's clones and of its repertoi
 frequency) they make up, the Jaccard index (shared / all unique clones) and the Morisita-Horn
 index (overlap weighted by clone frequency, dominated by the large clones).
 
+::: {.callout-warning title="Sampling depth affects the overlap numbers" appearance="simple"}
+Compartments are rarely sampled to the same depth. CSF samples, for example, usually hold far
+fewer clones than blood, so the **fraction of clones shared** and the **Jaccard index** mostly
+reflect that difference in size rather than biology: a small compartment can never share more
+than a small fraction of a large one's clones. The **Morisita-Horn index** and the **fraction of
+repertoire shared** weight clones by frequency, so they depend much less on depth and are the
+more reliable measures for comparisons such as CSF vs blood.
+:::
+
 ```{r}
 #| label: compartment-load
 comp_status_file <- file.path(params$tables_dir, "compartment", "compartment_overlap_status.txt")
@@ -197,7 +206,10 @@ if (comp_ok) {
   cat(paste("Per patient and compartment pair: clones in each compartment, the shared clones, the",
             "fraction of each compartment's clones and of its repertoire (summed frequency) that the",
             "shared clones make up, and the Jaccard and Morisita-Horn indices. **All timepoints** pools",
-            "a compartment's samples; the other rows compare compartments sampled at the same time.\n\n"))
+            "a compartment's samples; the other rows compare compartments sampled at the same time.",
+            "When the compartments differ in depth (e.g. CSF vs blood), read **Repertoire A/B shared**",
+            "and **Morisita-Horn** rather than **Clones A/B shared** and **Jaccard**, which mostly",
+            "reflect the difference in the number of clones sampled.\n\n"))
   d <- comp_sum %>%
     mutate(stratum = strata_label(stratum),
            pair = paste(compartment_a, "vs", compartment_b)) %>%

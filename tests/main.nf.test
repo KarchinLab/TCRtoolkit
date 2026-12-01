@@ -436,6 +436,7 @@ nextflow_pipeline {
                 samplesheet = sheet.path
                 outdir = "out-compartment-reference"
                 input_format = "airr"
+                run_reference_match = true
                 reference_samplesheet = "${fixture}/reference/reference_samplesheet.csv"
                 // run_patient=false (default): no patient-level clustering, so CLUSTER_TO_SC
                 // gets no GIANA/GLIPH2/TCRdist3 files (regression test for a staging collision).

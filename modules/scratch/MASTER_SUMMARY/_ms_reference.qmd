@@ -1,6 +1,7 @@
 <!-- Cross-study clonotype comparison (REFERENCE_MATCH tables under intables/reference/).
      Included by Master_Summary_Report.qmd. Renders nothing - not even its heading - when the
-     run had no --reference_samplesheet, so reports of runs without one are unchanged. -->
+     run did not turn on the comparison (--run_reference_match, off by default), so reports
+     of runs without it are unchanged. -->
 
 ```{r}
 #| label: reference-load
@@ -19,7 +20,7 @@ if (ref_ran) {
   cat(paste(
     "::: {.callout-tip title=\"In short\" appearance=\"simple\"}\n",
     "- **What it shows:** which of this run's clonotypes are also present in external reference",
-    "sets (`--reference_samplesheet`): earlier cohorts or iterations of the trial, or published",
+    "sets (`--run_reference_match`, `--reference_samplesheet`): earlier cohorts or iterations of the trial, or published",
     "clones of interest (tumour-reactive, antigen-specific).\n",
     "- **Why it matters:** clones that recur across studies point to shared, possibly",
     "antigen-driven responses; reference clones with a known target annotate this run's repertoire.\n",
