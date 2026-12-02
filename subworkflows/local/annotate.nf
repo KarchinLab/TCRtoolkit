@@ -28,7 +28,8 @@ workflow ANNOTATE_INGEST {
     processed_samples = ANNOTATE_PROCESS.out.process
     per_sample_stats = ANNOTATE_PROCESS.out.pre_filter_stats
 
-    per_sample_stats
+    // All samples in one table; also read by TCR_TRACKING.
+    pre_filter_stats_all = per_sample_stats
         .map { _meta, stats_file -> stats_file }
         .collectFile(
             name: "pre_filter_stats.csv",
@@ -45,6 +46,7 @@ workflow ANNOTATE_INGEST {
     emit:
     processed_samples
     per_sample_stats
+    pre_filter_stats_all
     concat_cdr3
 }
 

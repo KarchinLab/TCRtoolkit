@@ -40,16 +40,24 @@ df = pd.read_csv(
 total_clones = len(df)
 num_prod = int(df['productive'].sum())
 num_nonprod = total_clones - num_prod
+missing_junction = int(df.junction_aa.isna().sum())
+total_count = int(df['duplicate_count'].sum())
 
+df = df[df.junction_aa.notna()]
+df = df[df['productive']==True]
+
+# Rows and molecules (duplicate_count: templates, UMIs or reads) before and after the
+# productive + CDR3 filter, so the tracking table can show what each sample loses here.
 pd.DataFrame({
     "sample": ["${sample_meta.sample}"],
     "total_clones": [total_clones],
     "productive_clones": [num_prod],
     "nonproductive_clones": [num_nonprod],
+    "missing_junction_clones": [missing_junction],
+    "analysed_clones": [len(df)],
+    "total_count": [total_count],
+    "analysed_count": [int(df['duplicate_count'].sum())],
 }).to_csv("${sample_meta.sample}_pre_filter_stats.csv", index=False)
-
-df = df[df.junction_aa.notna()]
-df = df[df['productive']==True]
 
 OUTPUT_COLS = [
     "junction_aa", "v_call", "d_call", "j_call",

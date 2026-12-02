@@ -8,7 +8,8 @@
  *
  * This lets the single-cell modality reuse main's unmodified 4-arg SAMPLE
  * subworkflow (Option A). Format matches ANNOTATE_PROCESS's pre_filter_stats:
- *     columns: sample,total_clones,productive_clones,nonproductive_clones (one row).
+ *     columns: sample,total_clones,productive_clones,nonproductive_clones,
+ *     missing_junction_clones,analysed_clones,total_count,analysed_count (one row).
  */
 process SC_SAMPLE_STATS {
     tag "${sample_meta.sample}"
@@ -28,12 +29,17 @@ import pandas as pd
 
 df = pd.read_csv("${count_table}", sep='\\t')
 total = len(df)
+count = int(df['duplicate_count'].sum()) if 'duplicate_count' in df.columns else total
 
 pd.DataFrame({
     "sample": ["${sample_meta.sample}"],
     "total_clones": [total],
     "productive_clones": [total],
     "nonproductive_clones": [0],
+    "missing_junction_clones": [0],
+    "analysed_clones": [total],
+    "total_count": [count],
+    "analysed_count": [count],
 }).to_csv("${sample_meta.sample}_pre_filter_stats.csv", index=False)
 EOF
     """
