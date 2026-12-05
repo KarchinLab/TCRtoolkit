@@ -10,6 +10,7 @@ both can load the results instead.
 import argparse
 import itertools
 import os
+import sys
 
 import numpy as np
 import pandas as pd
@@ -23,6 +24,16 @@ def build_clonotypes_df(concat_csv, sample_table, subject_col, origin_col,
                          timepoint_col, timepoint_order_col, timepoint_order,
                          alias_col):
     meta = pd.read_csv(sample_table, sep=',')
+
+    # Longitudinal metadata is optional in a bulk samplesheet. Without it nothing can be
+    # compared: the missing columns stay empty, so every row drops out below and the outputs
+    # are header-only.
+    missing = [c for c in (subject_col, origin_col, timepoint_col) if c not in meta.columns]
+    if missing:
+        print(f"[CLONAL_DYNAMICS] samplesheet lacks column(s) {', '.join(missing)}: "
+              "skipping longitudinal analysis (header-only outputs)", file=sys.stderr)
+        for c in missing:
+            meta[c] = np.nan
 
     # alias_col is optional; default to sample name if missing.
     if alias_col not in meta.columns:

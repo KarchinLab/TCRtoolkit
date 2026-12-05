@@ -40,7 +40,7 @@ df = pd.read_csv(
 total_clones = len(df)
 num_prod = int(df['productive'].sum())
 num_nonprod = total_clones - num_prod
-missing_junction = int(df.junction_aa.isna().sum())
+missing_junction = int((df['productive'].fillna(False) & df.junction_aa.isna()).sum())
 total_count = int(df['duplicate_count'].sum())
 
 df = df[df.junction_aa.notna()]

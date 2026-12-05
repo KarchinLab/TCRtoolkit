@@ -123,6 +123,12 @@ def timepoint_order(values, explicit):
 
 def run(cells, sheet, order, min_cells, n_boot, n_perm, seed, outdir):
     os.makedirs(outdir, exist_ok=True)
+    # Pseudobulk-by-phenotype sheets are keyed by unit (S1__CD8) while the cell export carries
+    # the base sample (S1): strip the phenotype suffix so both join on the base sample.
+    sheet = sheet.copy()
+    if "phenotype" in sheet:
+        sheet["sample"] = [u[:-len(p) - 2] if p and u.endswith("__" + p) else u
+                           for u, p in zip(sheet["sample"].astype(str), sheet["phenotype"].fillna("").astype(str))]
     meta = sheet.drop_duplicates("sample").set_index("sample")
     d = cells[["sample", "patient", "clone_id", "annot"]].copy()
     d["timepoint"] = d["sample"].map(meta["timepoint"]) if "timepoint" in meta else np.nan

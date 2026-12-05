@@ -15,7 +15,9 @@ include { REFERENCE_MATCH } from '../../modules/local/compare/reference_match'
 // A reference samplesheet lists its tables in a `file` column, relative to the sheet or
 // absolute; anything else is a single reference table and stages on its own.
 def isReferenceSheet(sheet) {
-    sheet.readLines().first().replace('\uFEFF', '').split(',')*.trim().contains('file')
+    // Split the header as CSV does, so quoted names ("study","file") are recognised.
+    def header = sheet.readLines().first().replace('\uFEFF', '')
+    header.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)*.trim()*.replaceAll(/^"|"$/, '').contains('file')
 }
 
 def resolveReference(sheet, String path) {

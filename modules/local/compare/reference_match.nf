@@ -7,10 +7,12 @@ process REFERENCE_MATCH {
     input:
     path concat_cdr3_sorted
     path samplesheet
-    // The reference samplesheet and every table it lists, staged side by side so its
-    // relative `file` entries resolve.
-    path reference_samplesheet, stageAs: 'reference/*'
-    path reference_files,       stageAs: 'reference/*'
+    // The reference samplesheet, and the tables it lists in row order. Each table stages in
+    // its own numbered directory (reference/1/, reference/2/, ...) so that tables with the
+    // same file name from different directories do not collide; reference_match.py finds
+    // row n at reference/n/<file name>.
+    path reference_samplesheet
+    path reference_files, stageAs: 'reference/?/*'
 
     output:
     path "reference_matches.tsv",         emit: matches
@@ -23,6 +25,7 @@ process REFERENCE_MATCH {
         --concat ${concat_cdr3_sorted} \\
         --samplesheet ${samplesheet} \\
         --reference ${reference_samplesheet} \\
+        --staged-dir reference \\
         --subject-col '${params.subject_col}' \\
         --match-key '${params.reference_match_key}'
     """

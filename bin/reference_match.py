@@ -181,6 +181,9 @@ def main():
     ap.add_argument("--concat", required=True, help="concatenated_cdr3_sorted.tsv of this run")
     ap.add_argument("--samplesheet", required=True, help="this run's samplesheet CSV")
     ap.add_argument("--reference", required=True, help="reference samplesheet CSV or a single reference table")
+    ap.add_argument("--staged-dir", default=None,
+                    help="directory holding the sheet's tables as <dir>/<n>/<file name>, n = 1-based row "
+                         "number; used instead of the sheet's `file` paths (Nextflow staging)")
     ap.add_argument("--subject-col", default="patient")
     ap.add_argument("--match-key", default="junction_aa,v_call", choices=["junction_aa,v_call", "junction_aa"])
     args = ap.parse_args()
@@ -190,6 +193,9 @@ def main():
     base_dir = os.path.dirname(os.path.abspath(args.reference))
     rows = (first.fillna("").to_dict("records") if "file" in first.columns
             else [{"file": args.reference, "study": ""}])
+    if args.staged_dir and "file" in first.columns:
+        for i, r in enumerate(rows, 1):
+            r["file"] = os.path.join(args.staged_dir, str(i), os.path.basename(r["file"].strip()))
     refs = [load_reference(r, base_dir) for r in rows]
 
     # ── This run ──
