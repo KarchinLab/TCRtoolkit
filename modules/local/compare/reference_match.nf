@@ -11,7 +11,7 @@ process REFERENCE_MATCH {
     // its own numbered directory (reference/1/, reference/2/, ...) so that tables with the
     // same file name from different directories do not collide; reference_match.py finds
     // row n at reference/n/<file name>.
-    path reference_samplesheet
+    path reference_samplesheet, stageAs: 'reference_sheet/*'
     path reference_files, stageAs: 'reference/?/*'
 
     output:
