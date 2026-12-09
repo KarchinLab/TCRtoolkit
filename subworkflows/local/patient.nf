@@ -36,6 +36,10 @@ workflow PATIENT {
     def tcrdist_groups = processed_samples
         .map { meta, file -> [ meta[patient_key] ?: meta.patient, meta.sample, file ] }
         .groupTuple()
+        .map { patient, samples, tables ->
+            def ordered = [samples, tables].transpose().sort { a, b -> a[0] <=> b[0] }
+            tuple(patient, ordered.collect { it[0] }, ordered.collect { it[1] })
+        }
     TCRDIST3_MATRIX(
         tcrdist_groups,
         params.matrix_sparsity,
