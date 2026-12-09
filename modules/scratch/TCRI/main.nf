@@ -37,6 +37,9 @@ process TCRI {
     # task with "unbound variable" before anything runs.
     export LD_LIBRARY_PATH="/opt/conda/envs/tcrenv/lib:\${LD_LIBRARY_PATH:-}"
     export RETICULATE_PYTHON="/opt/conda/envs/tcrenv/bin/python"
+    # Some nodes abort `import tcri` with "OMP: Error #15: libomp already initialized" (two OpenMP
+    # runtimes in the image: torch/numba + MKL); allow the duplicate instead of failing the task.
+    export KMP_DUPLICATE_LIB_OK=TRUE
 
     echo "Testing Python environment natively..."
     /opt/conda/envs/tcrenv/bin/python -c "import tcri; print('PYTHON IMPORT SUCCESS!')"

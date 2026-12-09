@@ -308,6 +308,10 @@ if __name__ == "__main__":
 
     # If allele information is not specified (as indicated by *00), replace with *01
     df['v_b_gene'] = df['v_b_gene'].apply(lambda x: x.replace('*00', '*01'))
+    # AIRR files without allele information (e.g. 'TRBV5-1', as written by many exporters) are not
+    # found in the tcrdist3 gene table, which silently drops every clone -> empty matrix.
+    # Default them to allele *01 as well.
+    df['v_b_gene'] = df['v_b_gene'].str.strip().apply(lambda x: x if '*' in x else x + '*01')
 
     # Single-cell pseudobulk carries no CDR3 nucleotide sequence. tcrdist3 uses cdr3_b_nucseq
     # as a clone grouping/index column, so an all-empty nucseq would drop every clone

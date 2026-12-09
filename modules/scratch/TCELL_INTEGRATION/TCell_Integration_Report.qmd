@@ -355,6 +355,12 @@ safe_make_umap <- function(seu, reduction_name = "umap", dims = 1:30, nfeatures 
   nf <- min(nfeatures, nrow(seu))
 
   if (!"pca" %in% Reductions(seu)) {
+    # Objects exported with raw counts only have no normalized 'data' layer, which
+    # ScaleData() needs; normalize on the fly instead of failing.
+    # (LayerData(layer = "data") does not error on a counts-only assay, so test the layer names.)
+    has_data <- tryCatch("data" %in% SeuratObject::Layers(seu[[DefaultAssay(seu)]]),
+                         error = function(e) FALSE)
+    if (!has_data) seu <- NormalizeData(seu, verbose = FALSE)
     seu <- FindVariableFeatures(seu, nfeatures = nf, verbose = FALSE)
     seu <- ScaleData(seu, verbose = FALSE)
     seu <- RunPCA(seu, npcs = npcs, verbose = FALSE)
