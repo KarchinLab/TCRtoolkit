@@ -10,19 +10,22 @@ include { VDJ_TO_BULK } from '../../modules/bridges/vdj_to_bulk.nf'
  * sample_map channel (one [meta, file] tuple per sample) plus a synthetic
  * samplesheet file.
  *
- * Used in VDJ-only mode when no GEX Seurat object is provided and
- * TCELL_INTEGRATION is skipped.
+ * VDJ-only route: every library (exclude_samples = NO_FILE). VDJ+GEX route: only the
+ * libraries without cells in the GEX object (exclude_samples = the GEX export), so they
+ * still run through every TCR-only analysis.
  */
 workflow VDJ_TO_BULK_SW {
     take:
     contigs_after_qc    // path: contigs_after_qc.tsv from VDJ_QC
+    exclude_samples     // path: GEX export (libraries to leave out), or NO_FILE
 
     main:
     def ss = params.sample_sheet ? file(params.sample_sheet) : file("${projectDir}/assets/NO_FILE")
     VDJ_TO_BULK(
         contigs_after_qc,
         params.vdj_meta_sample_col ?: 'sample',
-        ss
+        ss,
+        exclude_samples
     )
 
     samplesheet_utf8 = VDJ_TO_BULK.out.samplesheet
@@ -46,4 +49,7 @@ workflow VDJ_TO_BULK_SW {
     emit:
     sample_map
     samplesheet_utf8
+    paired_clones = VDJ_TO_BULK.out.paired_clones
+    cells_export  = VDJ_TO_BULK.out.cells_export   // VDJ+GEX route only
+    cells_tracking = VDJ_TO_BULK.out.cells_tracking  // cells in / out of the beta pseudobulk
 }

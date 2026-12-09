@@ -1,0 +1,157 @@
+# TCR tracking {#sec-tcr-tracking}
+
+Where each sample's TCRs go between the input and the clonotype table the analyses use. For
+single-cell data the unit is the cell: Cell Ranger cells → VDJ QC → match to a GEX barcode
+(GEX route only) → beta-chain pseudobulk (alpha-only cells leave here) → pseudobulk QC gate.
+For bulk data the unit is the clonotype row: input → productive with a CDR3. The same numbers
+are in `results/tcr_tracking.tsv`, with the per-filter VDJ QC counts in
+`results/vdj_qc_filter_attrition.tsv`.
+
+```{python}
+#| output: asis
+#| echo: false
+
+_trk = rb_read('sample', 'tcr_tracking.tsv')
+
+
+def _n(d, c):
+    return pd.to_numeric(d[c], errors='coerce').fillna(0) if c in d.columns else pd.Series(0, index=d.index)
+
+
+def _trk_height(n):
+    return int(min(max(470, 16 * n + 170), 4000))
+
+
+if _trk is None:
+    rb_note("No TCR tracking table on this run (`tcr_tracking.tsv`): TCR_TRACKING runs with "
+            "`--run_results_export` or `--run_reports`.")
+elif rb_is_sc and 'vdj_input_cells' in _trk.columns:
+    t = _trk.dropna(subset=['vdj_input_cells']).copy()
+    inp = _n(t, 'vdj_input_cells')
+    parts = {
+        'Analysed': _n(t, 'cells_analysed'),
+        'Dropped by the pseudobulk gate': (_n(t, 'cells_trb') - _n(t, 'cells_analysed')).clip(lower=0),
+        'No beta chain (alpha only)': _n(t, 'cells_no_trb'),
+        'No GEX barcode partner': _n(t, 'cells_not_in_gex'),
+        'Removed by VDJ QC': (inp - _n(t, 'vdj_qc_cells')).clip(lower=0),
+    }
+    lab = rb_label(t['sample'])
+    rows = []
+    for g, v in parts.items():
+        for s, x, n in zip(lab, v, inp):
+            rows.append({'cat': s, 'grp': g, 'val': x / n if n else 0,
+                         'hover': f"{s}<br>{g}: {int(x):,} of {int(n):,} cells ({(x / n if n else 0):.1%})"})
+    rb_sbar(pd.DataFrame(rows), "Cells from input to analysis, per sample", "Share of input cells",
+            height=_trk_height(len(t)))
+    print("\n**Figure. Cells from input to analysis.** One bar per sample, as a share of the cells "
+          "Cell Ranger called with at least one contig. *Analysed* cells are in a pseudobulk unit "
+          "that passed the gate (≥ the minimum clones and cells). The other segments are the cells "
+          "each step removed. *No GEX barcode partner* is zero for libraries without GEX "
+          "(pseudobulked from their contigs).\n")
+elif rb_is_bulk and 'input_clones' in _trk.columns:
+    t = _trk.dropna(subset=['input_clones']).copy()
+    inp = _n(t, 'input_clones')
+    ana = _n(t, 'analysed_clones')
+    miss = _n(t, 'missing_junction_clones')
+    parts = {
+        'Analysed (productive, with CDR3)': ana,
+        'Non-productive': (inp - ana - miss).clip(lower=0),
+        'No CDR3 amino-acid sequence': miss,
+    }
+    lab = rb_label(t['sample'])
+    rows = []
+    for g, v in parts.items():
+        for s, x, n in zip(lab, v, inp):
+            rows.append({'cat': s, 'grp': g, 'val': x / n if n else 0,
+                         'hover': f"{s}<br>{g}: {int(x):,} of {int(n):,} clonotypes ({(x / n if n else 0):.1%})"})
+    rb_sbar(pd.DataFrame(rows), "Clonotypes from input to analysis, per sample",
+            "Share of input clonotypes", height=_trk_height(len(t)))
+    print("\n**Figure. Clonotypes from input to analysis.** One bar per sample, as a share of the "
+          "rows of its input table. Only productive rearrangements with a CDR3 amino-acid sequence "
+          "are analysed. The table below also gives the share of molecules kept "
+          "(`pct_count_analysed`; templates, UMIs or reads, as the input counts them).\n")
+else:
+    rb_note("The TCR tracking table has no counts for this route.")
+```
+
+## Per-sample tracking table {#sec-tcr-tracking-table}
+
+```{python}
+#| output: asis
+#| echo: false
+
+if _trk is not None:
+    _t = _trk.copy()
+    _t.insert(0, 'sample', rb_label(_t.pop('sample')))
+    rb_table(_t)
+
+    # Samples to look at: most of their TCRs never reach the analysis.
+    if 'pct_cells_analysed' in _trk.columns:
+        _pct, _unit = pd.to_numeric(_trk['pct_cells_analysed'], errors='coerce'), 'cells'
+    elif 'pct_clones_analysed' in _trk.columns:
+        _pct, _unit = pd.to_numeric(_trk['pct_clones_analysed'], errors='coerce'), 'clonotypes'
+    else:
+        _pct = None
+    if _pct is not None:
+        _low = _trk.loc[_pct < 50, 'sample']
+        if 'gate_units_pass' in _trk.columns:
+            _low = pd.concat([_low, _trk.loc[_n(_trk, 'gate_units_pass') == 0, 'sample']]).drop_duplicates()
+        if len(_low):
+            _pcts = dict(zip(_trk['sample'], _pct))
+            _why = (_trk.set_index('sample')['largest_loss_step'].to_dict()
+                    if 'largest_loss_step' in _trk.columns else {})
+
+            def _reason(s):
+                if pd.isna(_pcts.get(s)):
+                    return 'no output'
+                step = _why.get(s)
+                return f"{_pcts[s]:.0f}% kept" + (f"; most lost at {step}" if pd.notna(step) else '')
+
+            _items = ", ".join(f"{rb_label([s])[0]} ({_reason(s)})" for s in _low)
+            rb_note(f"{len(_low)} sample(s) analyse under half of their input {_unit}, or none: "
+                    f"{_items}.", kind='warning')
+        else:
+            rb_note(f"Every sample analyses at least half of its input {_unit}.")
+```
+
+**Table. TCR tracking per sample.** Single-cell columns: `vdj_input_*` / `vdj_qc_*` (contigs and
+cells before / after VDJ QC), `vdj_qc_main_filter` (the filter that removed the most cells),
+`pseudobulk_source` (`gex`: cells of the GEX object; `vdj`: library without GEX),
+`cells_not_in_gex`, `cells_with_tcr`, `cells_no_trb`, `cells_trb` / `clones_trb` (beta-chain
+pseudobulk), `gate_units` / `gate_units_pass`, `cells_analysed` / `clones_analysed`,
+`pct_cells_analysed`, `largest_loss_step`. Bulk columns: `input_clones`,
+`nonproductive_clones`, `missing_junction_clones`, `analysed_clones`, `input_count` /
+`analysed_count` (sum of `duplicate_count`) and their percentages.
+
+```{python}
+#| output: asis
+#| echo: false
+
+_att = rb_read('vdj_qc', 'qc_filter_attrition.tsv') if rb_is_sc else None
+if _att is not None:
+    rb_heading("VDJ QC filters {#sec-tcr-tracking-filters}", 2)
+    rb_text("Cells and contigs each VDJ QC filter removed, in the order the filters run. A cell is "
+            "removed by a filter when that filter takes its last contig. A filter that is switched "
+            "off, or whose column the input lacks, removes nothing.")
+    _att = _att[_att['step'] != 'input']
+    _order = list(dict.fromkeys(_att.sort_values('step_order')['step']))
+    _tot = (_att.groupby('step')[['cells_removed', 'contigs_removed']].sum()
+                .reindex(_order).reset_index())
+    d = pd.DataFrame({'cat': _tot['step'], 'val': _tot['cells_removed'],
+                      'hover': [f"{s}: {int(c):,} cells, {int(k):,} contigs removed"
+                                for s, c, k in zip(_tot['step'], _tot['cells_removed'],
+                                                   _tot['contigs_removed'])]})
+    # rb_hbar sorts by value; keep the filter order instead (first filter on top).
+    fig = go.Figure(go.Bar(x=d['val'][::-1], y=d['cat'][::-1], orientation='h', marker_color='#2c7fb8',
+                           text=d['hover'][::-1], hovertemplate='%{text}<extra></extra>',
+                           textposition='none'))
+    _rb_layout(fig, "Cells removed by each VDJ QC filter (all samples)", 470, margin_l=170,
+               xaxis=dict(title='Cells removed'), yaxis=dict(title='', type='category'))
+    print("**Figure. Cells removed by each VDJ QC filter**, summed over samples, filters in the "
+          "order applied (top first).\n")
+    _wide = (_att.pivot_table(index='sample', columns='step', values='cells_removed', aggfunc='sum')
+                 .reindex(columns=_order).fillna(0).astype(int).reset_index())
+    _wide.insert(0, 'sample', rb_label(_wide.pop('sample')))
+    rb_table(_wide)
+    print("**Table. Cells removed by each VDJ QC filter, per sample.**\n")
+```
