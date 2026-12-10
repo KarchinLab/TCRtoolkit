@@ -44,6 +44,17 @@ process RENDER_NOTEBOOK {
         : ''
     """
     ${stage_cmds}
+    ## No clonal dynamics tables (no patient has two timepoints, so CLONAL_DYNAMICS did not
+    ## run): drop the sections between the dynamics markers from the notebook and its includes.
+    ## Staged files are symlinks to the originals, so copy before editing.
+    if [ ! -e '${project_name}/clonal_dynamics/clonotypes.csv' ]; then
+        for f in *.qmd; do
+            if [ -e "\$f" ] && grep -q 'dynamics:start' "\$f"; then
+                if [ -L "\$f" ]; then cp --remove-destination "\$(readlink -f "\$f")" "\$f"; fi
+                sed -i '/<!-- dynamics:start -->/,/<!-- dynamics:end -->/d' "\$f"
+            fi
+        done
+    fi
     ## render qmd report to html
     quarto render ${notebook} \\
         -P project_name:${project_name} \\

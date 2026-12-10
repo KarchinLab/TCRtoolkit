@@ -57,6 +57,12 @@ process MASTER_SUMMARY {
     mkdir -p Master_Summary_Report/tables Master_Summary_Report/figures
     cp -L src/*.qmd .
 
+    # No clonal dynamics tables (no patient has two timepoints): leave out the sections
+    # between the dynamics markers.
+    if [ ! -s intables/clonal/clonotypes.csv ]; then
+      sed -i '/<!-- dynamics:start -->/,/<!-- dynamics:end -->/d' *.qmd
+    fi
+
     # The GEX section is a static include: the T-cell integration export only exists when a
     # GEX object was supplied, so without it the stub stands in under the partial's name.
     gex=false

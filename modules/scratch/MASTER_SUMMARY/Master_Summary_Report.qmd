@@ -93,6 +93,7 @@ comparison and patient).
      the Details reports. -->
 {{< include ./_discovery_brief.md >}}
 
+<!-- dynamics:start -->
 # Tracking the top clones over time {#sec-top-clones}
 
 **What it shows.** For each patient, the share of every sample's repertoire held by the
@@ -195,6 +196,8 @@ if (!have(trk) || !all(c("sample", "junction_aa") %in% names(trk))) {
   }
 }
 ```
+
+<!-- dynamics:end -->
 
 # Consensus clustering {#sec-consensus}
 

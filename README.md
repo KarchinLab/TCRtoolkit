@@ -111,7 +111,7 @@ Bulk runs are split into analysis stages, each switched on or off with its own f
 | Flag | Default | Stage |
 |---|---|---|
 | `run_sample` | `true` | Per-sample QC and repertoire statistics |
-| `run_compare` | `true` | Cross-sample repertoire comparison, overlap and clonal dynamics |
+| `run_compare` | `true` | Cross-sample repertoire comparison, overlap and clonal dynamics (clonal dynamics and clonal plasticity are skipped, and their report sections left out, when no patient has two or more timepoints in the same compartment) |
 | `run_patient` | `false` | Patient-level clonotype clustering: GIANA, GLIPH2 (`--use_gliph2`) and TCRdist3, each over all of a patient's samples (needs a `patient` column) |
 | `run_convert` | `false` | Convert Adaptive tables to AIRR (`--input_format adaptive`) |
 

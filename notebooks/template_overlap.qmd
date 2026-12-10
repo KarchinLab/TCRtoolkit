@@ -74,6 +74,7 @@ meta = meta.set_index('sample', drop=False)
 
 ```
 
+<!-- dynamics:start -->
 # Clonal dynamics {#sec-clonal-dynamics}
 
 How each patient's clones change between timepoints (and compartments). Every clone detected
@@ -238,3 +239,5 @@ For example, a massive Fold Change resulting from a change of 1 count to 10 migh
 
 **Therefore, the most robust conclusions come from paying attention to clones that demonstrate both a high abs(Fold Change) and a low q-value, contextualized by their raw clone counts.**
 ::::
+
+<!-- dynamics:end -->

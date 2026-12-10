@@ -808,6 +808,7 @@ for patient_id in upset_patients:
 
 ```
 
+<!-- dynamics:start -->
 # Clonal Dynamics  {#sec-expansion}
 
 ::: {.callout-tip title="In short" appearance="simple"}
@@ -1354,6 +1355,22 @@ print(":::\n")
 Scatter plots depicting the relative frequency of individual clones between two distinct timepoints for each patient and sample origin.
 
 
+<!-- dynamics:end -->
+
+<!-- Without dynamics (no patient has two timepoints) the sections above are removed and later
+     sections see no expanded clones. -->
+```{python}
+#| include: false
+import itertools
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+from IPython.display import HTML, display
+if 'detailed_export_df' not in globals():
+    detailed_export_df = pd.DataFrame(columns=[subject_col, 'Status', 'junction_aa', timepoint_col, 'origin'])
+```
+
 # Similar TCR sequences within patients {#sec-tcrdist}
 
 ::: {.callout-tip title="In short" appearance="simple"}
@@ -1865,6 +1882,7 @@ A large, stable population of CMV-specific memory cells is common and generally 
 Be mindful that only timepoints with at least one TCR matching VDJdb are included in the plots. If a timepoint has no TCRs matching VDJdb, it will not be represented in the plot, which can lead to an incomplete picture of the overall dynamics.
 :::
 
+<!-- dynamics:start -->
 ```{python}
 #| output: asis
 #| echo: false
@@ -1976,6 +1994,8 @@ print(":::\n")
 - **Tracking the Shift:** This visualization allows us to see how the specificity of the responding compartment evolves. 
 
 This analysis is crucial for distinguishing between a therapy-driven expansion of potentially tumor-reactive T-cells versus a bystander expansion of virus-specific memory cells.
+
+<!-- dynamics:end -->
 
 # TCR Publicity {#sec-sharing}  
 

@@ -8,6 +8,7 @@
 include { TCRSHARING_CALC } from '../../modules/local/compare/tcrsharing'
 include { OLGA_MERGE as TCRSHARING_OLGA_MERGE } from '../../modules/local/olga'
 include { CLONAL_DYNAMICS } from '../../modules/local/compare/clonal_dynamics'
+include { LONGITUDINAL_CHECK } from '../../modules/local/compare/longitudinal_check'
 include { SELECTION_TEST } from '../../modules/local/compare/selection_test'
 include { COMPARTMENT_OVERLAP } from '../../modules/local/compare/compartment_overlap'
 include { REFERENCE_MATCH } from '../../modules/local/compare/reference_match'
@@ -44,8 +45,12 @@ workflow COMPARE {
         TCRSHARING_OLGA_MERGE.out.concat_cdr3_pgen
     )
 
+    // Clonal dynamics compares timepoints: without a patient sampled at two or more it is
+    // skipped (no process, no tables), and the reports leave its sections out.
+    LONGITUDINAL_CHECK( samplesheet, false )
+    ch_longitudinal = LONGITUDINAL_CHECK.out.flag.map { it.trim() == 'true' }
     CLONAL_DYNAMICS(
-        concat_cdr3_sorted,
+        concat_cdr3_sorted.combine(ch_longitudinal).filter { _concat, ok -> ok }.map { concat, _ok -> concat },
         samplesheet
     )
 
@@ -107,6 +112,7 @@ workflow COMPARE {
             .mix(CLONAL_DYNAMICS.out.expansion_counts)
             .mix(CLONAL_DYNAMICS.out.contraction_counts)
             .collect()
+            .ifEmpty([])
         compartment_tables = COMPARTMENT_OVERLAP.out.summary
             .mix(COMPARTMENT_OVERLAP.out.flow)
             .mix(COMPARTMENT_OVERLAP.out.shared_clones)

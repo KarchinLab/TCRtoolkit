@@ -45,6 +45,7 @@ include { VDJ_TO_BULK_SW }       from '../subworkflows/bridges/vdj_to_bulk.nf'
 include { SC_SAMPLE_STATS }      from '../modules/bridges/sc_sample_stats.nf'
 include { SC_REPORT_SAMPLESHEET } from '../modules/bridges/sc_report_samplesheet.nf'
 include { CLONAL_PLASTICITY } from '../modules/bridges/clonal_plasticity.nf'
+include { LONGITUDINAL_CHECK } from '../modules/local/compare/longitudinal_check.nf'
 include { REPORT_BUNDLE }        from '../modules/bridges/report_bundle.nf'
 include { BULK_TO_EXPORT }       from '../modules/bridges/bulk_to_export.nf'
 include { MERGE_CELL_EXPORTS }   from '../modules/bridges/merge_cell_exports.nf'
@@ -237,7 +238,13 @@ workflow TCRTOOLKIT_SC {
     } else {
         tcell_tables = tcell_out.tables
         if (enabled(params.run_plasticity)) {
-            CLONAL_PLASTICITY( tcell_out.export_cells, report_samplesheet )
+            // Plasticity compares timepoints: skipped when no patient has two or more.
+            LONGITUDINAL_CHECK( report_samplesheet, true )
+            plasticity_cells = tcell_out.export_cells
+                .combine( LONGITUDINAL_CHECK.out.flag.map { it.trim() == 'true' } )
+                .filter { _cells, ok -> ok }
+                .map { cells, _ok -> cells }
+            CLONAL_PLASTICITY( plasticity_cells, report_samplesheet )
             tcell_tables = tcell_tables.mix(CLONAL_PLASTICITY.out.table)
         }
         // Cluster mapping and consensus cover every library: GEX cells plus the cells of

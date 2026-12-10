@@ -449,6 +449,7 @@ if (have(gx_tcr) && !is.null(gx_cond)) {
 ```
 
 
+<!-- dynamics:start -->
 ## Cell states of clones that expand or contract over time {#sec-sc-gex-dynamics}
 
 **What it shows.** Clones called *expanding* or *contracting* by the clonal dynamics analysis (a
@@ -527,6 +528,8 @@ if (have(gx_tcr) && exists("cd_status") && is.data.frame(cd_status) && nrow(cd_s
               sum(cd_status$status == "Expanding"), sum(cd_status$status == "Contracting")))
 }
 ```
+
+<!-- dynamics:end -->
 
 ## The top clones' cell states over time {#sec-sc-gex-tracking}
 

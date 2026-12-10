@@ -35,65 +35,75 @@ workflow CLONOTYPE_CLUSTERING {
     main:
     def nofile = file("${projectDir}/assets/NO_FILE")
 
-    CLUSTER_TO_SC_SW(
-        seurat_rds,
-        export_cells,
-        giana_clusters,
-        gliph2_details,
-        tcrdist_cluster_map
-    )
-    // Without a GEX object CLUSTER_TO_SC writes no Seurat; downstream gets NO_FILE.
-    enriched_seurat = has_seurat ? CLUSTER_TO_SC_SW.out.enriched_seurat : channel.value(nofile)
-
+    // --run_clonotype_clustering false: skip mapping, consensus and rollups, and pass the
+    // inputs through so the report consumers and TCRi stay wired. (Emitted names are plain
+    // assignments, not `def`: emit cannot see local variables.)
+    def clustering = enabled(params.run_clonotype_clustering)
+    enriched_seurat = has_seurat ? seurat_rds : channel.value(nofile)
+    rep_seurat      = enriched_seurat
+    rep_export      = export_cells
     consensus_report = channel.empty()
     consensus_tables = channel.empty()
-    rep_seurat = enriched_seurat
-    rep_export = export_cells
+    rollup_tables    = channel.value([])
 
-    if (enabled(params.run_consensus)) {
-        CONSENSUS_SW(
-            enriched_seurat,
+    if (clustering) {
+        CLUSTER_TO_SC_SW(
+            seurat_rds,
             export_cells,
-            CLUSTER_TO_SC_SW.out.gliph2_export.ifEmpty(nofile),
-            CLUSTER_TO_SC_SW.out.tcrdist_export.ifEmpty(nofile),
-            CLUSTER_TO_SC_SW.out.giana_export.ifEmpty(nofile),
-            conga_export,
+            giana_clusters,
+            gliph2_details,
+            tcrdist_cluster_map
+        )
+        // Without a GEX object CLUSTER_TO_SC writes no Seurat; downstream gets NO_FILE.
+        enriched_seurat = has_seurat ? CLUSTER_TO_SC_SW.out.enriched_seurat : channel.value(nofile)
+        rep_seurat = enriched_seurat
+        rep_export = export_cells
+
+        if (enabled(params.run_consensus)) {
+            CONSENSUS_SW(
+                enriched_seurat,
+                export_cells,
+                CLUSTER_TO_SC_SW.out.gliph2_export.ifEmpty(nofile),
+                CLUSTER_TO_SC_SW.out.tcrdist_export.ifEmpty(nofile),
+                CLUSTER_TO_SC_SW.out.giana_export.ifEmpty(nofile),
+                conga_export,
+                project_name
+            )
+            consensus_report = CONSENSUS_SW.out.report_html
+            consensus_tables = CONSENSUS_SW.out.tables
+            rep_export       = CONSENSUS_SW.out.export_cells
+            if (has_seurat) rep_seurat = CONSENSUS_SW.out.seurat_with_consensus
+        }
+
+        // GIANA / GLIPH2 / TCRdist3 write raw per-patient output but no rollup
+        // table; this summarises them into the files the Master Summary reads.
+        CLUSTER_ROLLUP(
+            giana_clusters.collect(sort: true).ifEmpty([]),
+            gliph2_details.collect(sort: true).ifEmpty([]),
+            // Sorted so the task hash does not depend on the order patients finished in, and
+            // -resume reuses it.
+            tcrdist_cluster_map.collect(sort: true).ifEmpty([]),
+            rep_export,
+            channel.fromPath("${projectDir}/bin/cluster_rollup.py", checkIfExists: true),
             project_name
         )
-        consensus_report = CONSENSUS_SW.out.report_html
-        consensus_tables = CONSENSUS_SW.out.tables
-        rep_export       = CONSENSUS_SW.out.export_cells
-        if (has_seurat) rep_seurat = CONSENSUS_SW.out.seurat_with_consensus
+
+        rollup_tables = channel.empty()
+            .mix(CLUSTER_ROLLUP.out.giana_summary,
+                 CLUSTER_ROLLUP.out.gliph2_summary,
+                 CLUSTER_ROLLUP.out.tcrdist3_summary,
+                 CLUSTER_ROLLUP.out.method_presence,
+                 CLUSTER_ROLLUP.out.method_cluster_counts,
+                 CLUSTER_ROLLUP.out.annotation_giana,
+                 CLUSTER_ROLLUP.out.annotation_gliph2,
+                 CLUSTER_ROLLUP.out.annotation_tcrdist3,
+                 CLUSTER_ROLLUP.out.giana_detail,
+                 CLUSTER_ROLLUP.out.gliph2_detail,
+                 CLUSTER_ROLLUP.out.tcrdist_detail,
+                 CLUSTER_ROLLUP.out.giana_vgene,
+                 CLUSTER_ROLLUP.out.gliph2_vgene)
+            .collect().ifEmpty([])
     }
-
-    // GIANA / GLIPH2 / TCRdist3 write raw per-patient output but no rollup
-    // table; this summarises them into the files the Master Summary reads.
-    CLUSTER_ROLLUP(
-        giana_clusters.collect(sort: true).ifEmpty([]),
-        gliph2_details.collect(sort: true).ifEmpty([]),
-        // Sorted so the task hash does not depend on the order patients finished in, and
-        // -resume reuses it.
-        tcrdist_cluster_map.collect(sort: true).ifEmpty([]),
-        rep_export,
-        channel.fromPath("${projectDir}/bin/cluster_rollup.py", checkIfExists: true),
-        project_name
-    )
-
-    rollup_tables = channel.empty()
-        .mix(CLUSTER_ROLLUP.out.giana_summary,
-             CLUSTER_ROLLUP.out.gliph2_summary,
-             CLUSTER_ROLLUP.out.tcrdist3_summary,
-             CLUSTER_ROLLUP.out.method_presence,
-             CLUSTER_ROLLUP.out.method_cluster_counts,
-             CLUSTER_ROLLUP.out.annotation_giana,
-             CLUSTER_ROLLUP.out.annotation_gliph2,
-             CLUSTER_ROLLUP.out.annotation_tcrdist3,
-             CLUSTER_ROLLUP.out.giana_detail,
-             CLUSTER_ROLLUP.out.gliph2_detail,
-             CLUSTER_ROLLUP.out.tcrdist_detail,
-             CLUSTER_ROLLUP.out.giana_vgene,
-             CLUSTER_ROLLUP.out.gliph2_vgene)
-        .collect().ifEmpty([])
 
     emit:
     enriched_seurat  = enriched_seurat

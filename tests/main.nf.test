@@ -68,6 +68,43 @@ nextflow_pipeline {
 
     }
 
+    test("Single-cell VDJ-only with clonotype clustering disabled") {
+
+        tag "singlecell"
+        tag "vdj-only"
+
+        when {
+            params {
+                def cellrangerDir = "${projectDir}/tests/fixtures/singlecell/cellranger"
+                def sheet = new File("${launchDir}/vdj_only_noclust_sample_sheet.csv")
+                sheet.text = "sample,path,patient_id,condition,timepoint\n" +
+                    "PatientA_Base,${cellrangerDir}/PatientA_Base,PatientA,tumor,Base\n" +
+                    "PatientA_Post,${cellrangerDir}/PatientA_Post,PatientA,tumor,Post\n" +
+                    "PatientB_Base,${cellrangerDir}/PatientB_Base,PatientB,tumor,Base\n"
+
+                mode = "singlecell"
+                input_vdj_contigs = cellrangerDir
+                sample_sheet = sheet.path
+                outdir = "out-singlecell-vdjonly-noclust-test"
+                project_name = "singlecell_vdjonly_noclust_test"
+                run_clonotype_clustering = false
+                pseudobulk_qc_min_clones = 1
+                pseudobulk_qc_min_cells = 1
+                max_memory = "8.GB"
+                max_cpus = 4
+                container = bulkContainer
+            }
+        }
+
+        then {
+            assert workflow.success
+            // Mapping, consensus and rollups must not run when the flag is off.
+            def ran = workflow.trace.tasks().collect { it.name }
+            assert !ran.any { it.contains("CLUSTER_ROLLUP") || it.contains("CLUSTER_TO_SC") || it.contains("CONSENSUS") }
+        }
+
+    }
+
     test("Bulk mode rejects cellranger input_format") {
 
         tag "bulk"
@@ -465,6 +502,44 @@ nextflow_pipeline {
 
     }
 
+    test("Bulk without timepoints skips clonal dynamics and leaves its sections out") {
+
+        tag "bulk"
+        tag "dynamics"
+
+        when {
+            params {
+                // One Base sample per patient: no patient has two timepoints.
+                samplesheet = "../../../tests/test_data/minimal-example/samplesheet.csv"
+                outdir = "out-no-timepoints"
+                input_format = "adaptive"
+                run_patient = true
+                max_memory = "8.GB"
+                max_cpus = 4
+                container = bulkContainer
+            }
+        }
+
+        then {
+            def out = "${launchDir}/out-no-timepoints"
+            assert workflow.success
+            def ran = workflow.trace.tasks().collect { it.name }
+            assert ran.any { it.contains("LONGITUDINAL_CHECK") }
+            assert !ran.any { it.contains("CLONAL_DYNAMICS") }
+            assert !new File("${out}/clonal_dynamics").exists()
+            // No report shows a dynamics section, and the rest of each report is still there.
+            def reports = []
+            new File(out).eachFileRecurse { if (it.name.endsWith(".html")) reports << it }
+            assert reports
+            reports.each { r ->
+                def html = r.text
+                assert !html.contains('id="sec-expansion"') && !html.contains('id="sec-clonal-dynamics"')
+                assert !html.contains('id="sec-top-clones"')
+            }
+        }
+
+    }
+
     test("Bulk without compartments or reference keeps the sections out") {
 
         tag "bulk"
@@ -486,6 +561,8 @@ nextflow_pipeline {
         then {
             def out = "${launchDir}/out-no-compartment"
             assert workflow.success
+            // Patients with Base and Post samples: clonal dynamics runs.
+            assert workflow.trace.tasks().any { it.name.contains("CLONAL_DYNAMICS") }
             assert new File("${out}/compartment/compartment_overlap_status.txt").text.startsWith("skipped")
             assert !new File("${out}/reference").exists()
             def ms = new File("${out}/report/master_summary/Master_Summary_Report.html").text
