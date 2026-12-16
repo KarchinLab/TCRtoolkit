@@ -60,6 +60,11 @@ include { BULKTCR_ANALYSIS }  from '../subworkflows/local/bulktcr_analysis.nf'
 include { CLONOTYPE_CLUSTERING } from '../subworkflows/local/clonotype_clustering.nf'
 include { REPORT }            from '../subworkflows/local/report.nf'
 
+// Cirro's forms pass project_name as "" when the field is left empty, which overrides the
+// config default. An empty name would make every report look for its tables in "/<dir>".
+def projectName() { params.project_name?.toString()?.trim() ?: 'tcrtoolkit' }
+
+
 // A workflow-local `def enabled = { x -> ... }` closure isn't visible from
 // inside nested if-blocks under this Nextflow version's strict-syntax parser
 // ("`enabled` is not defined") - a plain top-level function is.
@@ -107,7 +112,7 @@ workflow TCRTOOLKIT_SC {
     }
 
     ch_sample_sheet  = channel.fromPath(params.sample_sheet, checkIfExists: true)
-    ch_project_name  = channel.value(params.project_name)
+    ch_project_name  = channel.value(projectName())
     ch_annotated_obj = vdjOnly
         ? channel.fromPath("${projectDir}/assets/NO_FILE")
         : channel.fromPath(params.input_annotated_object, checkIfExists: true)

@@ -8,7 +8,7 @@
  * reads it from the report bundle.
  */
 process TCR_TRACKING {
-    tag "${params.project_name}"
+    tag "${params.project_name ?: 'tcrtoolkit'}"
     label 'process_single'
     container "${params.container}"
     publishDir enabled: false

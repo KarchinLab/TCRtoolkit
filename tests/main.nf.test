@@ -474,7 +474,7 @@ nextflow_pipeline {
                 outdir = "out-compartment-reference"
                 input_format = "airr"
                 run_reference_match = true
-                reference_samplesheet = "${fixture}/reference/reference_samplesheet.csv"
+                reference_clonotypes = "${fixture}/reference/prior_cohort_airr.tsv"
                 // run_patient=false (default): no patient-level clustering, so CLUSTER_TO_SC
                 // gets no GIANA/GLIPH2/TCRdist3 files (regression test for a staging collision).
                 run_patient = false
@@ -492,8 +492,9 @@ nextflow_pipeline {
             def summary = new File("${out}/compartment/compartment_overlap_summary.tsv").readLines()
             assert summary.size() == 7
             assert new File("${out}/compartment/compartment_overlap_status.txt").text.startsWith("ok")
-            // Two reference sets x (8 samples + 2 patients).
-            assert new File("${out}/reference/reference_overlap_summary.tsv").readLines().size() == 21
+            // One reference x (8 samples + 2 patients), header included.
+            assert new File("${out}/reference/reference_overlap_summary.tsv").readLines().size() == 11
+            assert new File("${out}/reference/reference_sample_metadata.tsv").exists()
             assert new File("${out}/reference/reference_matches.tsv").readLines().size() > 1
             def ms = new File("${out}/report/master_summary/Master_Summary_Report.html").text
             assert ms.contains("Clones shared between compartments")
@@ -547,7 +548,7 @@ nextflow_pipeline {
 
         when {
             params {
-                // Single-compartment cohort, no --reference_samplesheet.
+                // Single-compartment cohort, no --reference_clonotypes.
                 samplesheet = "${integrationModes}/bulk_sample_patient_compare.csv"
                 outdir = "out-no-compartment"
                 input_format = "adaptive"

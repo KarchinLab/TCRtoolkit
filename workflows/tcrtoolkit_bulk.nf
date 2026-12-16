@@ -18,6 +18,11 @@ include { REPORT_BUNDLE }       from '../modules/bridges/report_bundle'
 include { RESULTS_EXPORT }      from '../modules/local/export_results'
 include { TCR_TRACKING }        from '../modules/local/tcr_tracking'
 
+// Cirro's forms pass project_name as "" when the field is left empty, which overrides the
+// config default. An empty name would make every report look for its tables in "/<dir>".
+def projectName() { params.project_name?.toString()?.trim() ?: 'tcrtoolkit' }
+
+
 def enabled(x) { x == null || x == true }
 
 // Tables RESULTS_EXPORT joins into results/, picked by name (everything else is left out),
@@ -120,7 +125,7 @@ workflow TCRTOOLKIT_BULK {
             // expand into one row each).
             // Needs SAMPLE (TCRdist3) and/or PATIENT (GIANA, GLIPH2) for anything to cluster.
             def nofile = file("${projectDir}/assets/NO_FILE")
-            def ch_project_name = channel.value(params.project_name)
+            def ch_project_name = channel.value(projectName())
             def has_clusters = levels.contains('sample') || levels.contains('patient')
             def run_clustering = levels.contains('compare') && has_clusters && enabled(params.run_clonotype_clustering)
             def rep_export       = channel.empty()

@@ -6,6 +6,11 @@
 
 include { RENDER_NOTEBOOK } from '../../modules/local/report/render_notebook'
 
+// Cirro's forms pass project_name as "" when the field is left empty, which overrides the
+// config default. An empty name would make every report look for its tables in "/<dir>".
+def projectName() { params.project_name?.toString()?.trim() ?: 'tcrtoolkit' }
+
+
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     RUN MAIN SUBWORKFLOW
@@ -89,7 +94,7 @@ workflow REPORT {
 
     RENDER_NOTEBOOK(
         ch_with_sc,
-        params.project_name,
+        projectName(),
         workflow.commandLine,
         samplesheet
     )

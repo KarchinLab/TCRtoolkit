@@ -211,19 +211,20 @@
         "run_reference_match": {
           "type": "boolean",
           "default": false,
-          "description": "Compare this run's clonotypes with external reference sets. Off by default; needs --reference_samplesheet."
+          "description": "Compare this run's clonotypes with external reference sets. Off by default; needs --reference_clonotypes."
         },
-        "reference_samplesheet": {
+        "reference_clonotypes": {
           "type": "string",
           "format": "file-path",
           "exists": true,
-          "description": "CSV with columns study,file (optional: cdr3_col,v_col,count_col,freq_col,label_cols,patient_col) listing reference clone tables, or a single reference table (AIRR TSV or any CSV/TSV with a CDR3 amino-acid column). Used only with --run_reference_match true."
+          "pattern": "^\\S+\\.(csv|tsv|txt)(\\.gz)?$",
+          "description": "One reference clone table (CSV or TSV): an AIRR rearrangement table or any clone list. Required column: CDR3 beta amino acid (junction_aa, cdr3_aa, cdr3b, cdr3, TCR_ Clonotype...). Optional: V/J genes (v_call, j_call), CDR3 alpha (cdr3a) with TRAV/TRAJ, count or frequency, patient, annotation (antigen, epitope, putative_target). Used only with --run_reference_match true."
         },
         "reference_match_key": {
           "type": "string",
-          "default": "junction_aa,v_call",
-          "enum": ["junction_aa,v_call", "junction_aa"],
-          "description": "Exact-match key. References without a V gene column are matched on CDR3 only."
+          "default": "auto",
+          "enum": ["auto", "cdr3b"],
+          "description": "auto: match the TCR beta chain (CDR3), adding V/J genes when the reference lists them and CDR3 alpha for reference clones that have it (single-cell runs). cdr3b: CDR3 beta only."
         }
       }
     },

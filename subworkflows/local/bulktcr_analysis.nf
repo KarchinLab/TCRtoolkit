@@ -11,6 +11,11 @@ include { PATIENT }  from './patient'
 include { COMPARE }  from './compare'
 include { REPERTOIRE_METRICS } from '../../modules/local/sample/repertoire_metrics'
 
+// Cirro's forms pass project_name as "" when the field is left empty, which overrides the
+// config default. An empty name would stage the report tables under "/<dir>".
+def projectName() { params.project_name?.toString()?.trim() ?: 'tcrtoolkit' }
+
+
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     BULKTCR_ANALYSIS
@@ -125,7 +130,8 @@ workflow BULKTCR_ANALYSIS {
         COMPARE(
             ANNOTATE.out.concat_cdr3_sorted,
             ANNOTATE.out.cdr3_pgen,
-            report_samplesheet
+            report_samplesheet,
+            repertoire_clones
         )
 
         ch_shared_cdr3 = COMPARE.out.shared_cdr3
@@ -183,13 +189,13 @@ workflow BULKTCR_ANALYSIS {
                 def report_files = [sample_stats_csv, concat_cdr3_sorted, v_family_file, j_family_file] +
                     olga_files_l + vdjdb_files_l + convergence_files_l + include_files
                 def staged_layout = [
-                    ["${params.project_name}/sample/${sample_stats_csv.name}", sample_stats_csv.name],
-                    ["${params.project_name}/annotate/${concat_cdr3_sorted.name}", concat_cdr3_sorted.name],
-                    ["${params.project_name}/sample/${v_family_file.name}", v_family_file.name],
-                    ["${params.project_name}/sample/${j_family_file.name}", j_family_file.name]
-                ] + olga_files_l.collect { f -> ["${params.project_name}/olga/${f.name}", f.name] } +
-                    vdjdb_files_l.collect { f -> ["${params.project_name}/vdjdb/${f.name}", f.name] } +
-                    convergence_files_l.collect { f -> ["${params.project_name}/convergence/${f.name}", f.name] }
+                    ["${projectName()}/sample/${sample_stats_csv.name}", sample_stats_csv.name],
+                    ["${projectName()}/annotate/${concat_cdr3_sorted.name}", concat_cdr3_sorted.name],
+                    ["${projectName()}/sample/${v_family_file.name}", v_family_file.name],
+                    ["${projectName()}/sample/${j_family_file.name}", j_family_file.name]
+                ] + olga_files_l.collect { f -> ["${projectName()}/olga/${f.name}", f.name] } +
+                    vdjdb_files_l.collect { f -> ["${projectName()}/vdjdb/${f.name}", f.name] } +
+                    convergence_files_l.collect { f -> ["${projectName()}/convergence/${f.name}", f.name] }
                 tuple(
                     file(params.template_details_sample),
                     report_files,
@@ -214,17 +220,17 @@ workflow BULKTCR_ANALYSIS {
                     def report_files = [sample_stats_csv, concat_cdr3_sorted, shared_cdr3_file, pheno_notebook, timepoint_order_partial, report_style_partial] +
                         tcrdist_files_l + vdjdb_files_l + convert_files_l.collect { _meta, f -> f } + tcrpheno_files_l + pseudobulk_files_l + clonal_dynamics_files_l + overlap_l
                     def staged_layout = [
-                        ["${params.project_name}/sample/${sample_stats_csv.name}", sample_stats_csv.name],
-                        ["${params.project_name}/annotate/${concat_cdr3_sorted.name}", concat_cdr3_sorted.name],
-                        ["${params.project_name}/tcrsharing/${shared_cdr3_file.name}", shared_cdr3_file.name],
+                        ["${projectName()}/sample/${sample_stats_csv.name}", sample_stats_csv.name],
+                        ["${projectName()}/annotate/${concat_cdr3_sorted.name}", concat_cdr3_sorted.name],
+                        ["${projectName()}/tcrsharing/${shared_cdr3_file.name}", shared_cdr3_file.name],
                         ["template_pheno.qmd", pheno_notebook.name]
-                    ] + tcrdist_files_l.collect { f -> ["${params.project_name}/tcrdist3/${f.name}", f.name] } +
-                        vdjdb_files_l.collect { f -> ["${params.project_name}/vdjdb/${f.name}", f.name] } +
-                        convert_files_l.collect { meta, f -> ["${params.project_name}/convert/${meta.sample}_airr.tsv", f.name] } +
-                        tcrpheno_files_l.collect { f -> ["${params.project_name}/tcrpheno/${f.name}", f.name] } +
-                        pseudobulk_files_l.collect { f -> ["${params.project_name}/pseudobulk/${f.name}", f.name] } +
-                        clonal_dynamics_files_l.collect { f -> ["${params.project_name}/clonal_dynamics/${f.name}", f.name] } +
-                        overlap_l.collect { f -> ["${params.project_name}/repertoire/${f.name}", f.name] }
+                    ] + tcrdist_files_l.collect { f -> ["${projectName()}/tcrdist3/${f.name}", f.name] } +
+                        vdjdb_files_l.collect { f -> ["${projectName()}/vdjdb/${f.name}", f.name] } +
+                        convert_files_l.collect { meta, f -> ["${projectName()}/convert/${meta.sample}_airr.tsv", f.name] } +
+                        tcrpheno_files_l.collect { f -> ["${projectName()}/tcrpheno/${f.name}", f.name] } +
+                        pseudobulk_files_l.collect { f -> ["${projectName()}/pseudobulk/${f.name}", f.name] } +
+                        clonal_dynamics_files_l.collect { f -> ["${projectName()}/clonal_dynamics/${f.name}", f.name] } +
+                        overlap_l.collect { f -> ["${projectName()}/repertoire/${f.name}", f.name] }
                     tuple(
                         file(params.template_discovery_brief),
                         report_files,
@@ -250,10 +256,10 @@ workflow BULKTCR_ANALYSIS {
                         file(params.template_details_compare),
                         [sample_stats_csv, concat_cdr3_sorted, shared_cdr3_file] + clonal_dynamics_files_l + include_files,
                         [
-                            ["${params.project_name}/sample/${sample_stats_csv.name}", sample_stats_csv.name],
-                            ["${params.project_name}/annotate/${concat_cdr3_sorted.name}", concat_cdr3_sorted.name],
-                            ["${params.project_name}/tcrsharing/${shared_cdr3_file.name}", shared_cdr3_file.name]
-                        ] + clonal_dynamics_files_l.collect { f -> ["${params.project_name}/clonal_dynamics/${f.name}", f.name] }
+                            ["${projectName()}/sample/${sample_stats_csv.name}", sample_stats_csv.name],
+                            ["${projectName()}/annotate/${concat_cdr3_sorted.name}", concat_cdr3_sorted.name],
+                            ["${projectName()}/tcrsharing/${shared_cdr3_file.name}", shared_cdr3_file.name]
+                        ] + clonal_dynamics_files_l.collect { f -> ["${projectName()}/clonal_dynamics/${f.name}", f.name] }
                     )
                 }
             ch_reports = ch_reports.mix(ch_details_compare_report)
@@ -288,14 +294,14 @@ workflow BULKTCR_ANALYSIS {
                         global_sim_pairs.collect { p -> p[1] } +
                         patient_include_files
                     def staged_layout = [
-                        ["${params.project_name}/sample/${sample_stats_csv.name}", sample_stats_csv.name],
-                        ["${params.project_name}/annotate/${concat_cdr3_sorted.name}", concat_cdr3_sorted.name]
-                    ] + giana_files_l.collect { f -> ["${params.project_name}/giana/${f.name}", f.name] } +
-                        tcrdist_files_l.collect { f -> ["${params.project_name}/tcrdist3/${f.name}", f.name] } +
-                        all_motifs_pairs.collect { p -> ["${params.project_name}/gliph2/${p[0]}/${p[1].name}", p[1].name] } +
-                        clone_network_pairs.collect { p -> ["${params.project_name}/gliph2/${p[0]}/${p[1].name}", p[1].name] } +
-                        cluster_member_pairs.collect { p -> ["${params.project_name}/gliph2/${p[0]}/${p[1].name}", p[1].name] } +
-                        global_sim_pairs.collect { p -> ["${params.project_name}/gliph2/${p[0]}/${p[1].name}", p[1].name] }
+                        ["${projectName()}/sample/${sample_stats_csv.name}", sample_stats_csv.name],
+                        ["${projectName()}/annotate/${concat_cdr3_sorted.name}", concat_cdr3_sorted.name]
+                    ] + giana_files_l.collect { f -> ["${projectName()}/giana/${f.name}", f.name] } +
+                        tcrdist_files_l.collect { f -> ["${projectName()}/tcrdist3/${f.name}", f.name] } +
+                        all_motifs_pairs.collect { p -> ["${projectName()}/gliph2/${p[0]}/${p[1].name}", p[1].name] } +
+                        clone_network_pairs.collect { p -> ["${projectName()}/gliph2/${p[0]}/${p[1].name}", p[1].name] } +
+                        cluster_member_pairs.collect { p -> ["${projectName()}/gliph2/${p[0]}/${p[1].name}", p[1].name] } +
+                        global_sim_pairs.collect { p -> ["${projectName()}/gliph2/${p[0]}/${p[1].name}", p[1].name] }
                     tuple(
                         file(params.template_details_patient),
                         report_files,

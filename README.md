@@ -222,40 +222,45 @@ The tables are written whenever the compare stage runs. The Master Summary secti
 
 ### Cross-study reference comparison (optional, both modalities)
 
-This step is **off by default**. Turn it on with `--run_reference_match true` and a `--reference_samplesheet`; `REFERENCE_MATCH` then looks for the run's clonotypes in external reference sets: earlier cohorts or trial iterations, or published clones of interest (tumour-reactive, antigen-specific). Without both, the step does not run and nothing changes.
-
-To turn it on, add both parameters to `params.yml`:
+This step is **off by default**. Turn it on with `--run_reference_match true` and a `--reference_clonotypes` table; `REFERENCE_MATCH` then looks for the run's clonotypes in that reference: an earlier cohort or trial iteration, or published clones of interest (tumour-reactive, antigen-specific). Without both, the step does not run and nothing changes. The Master Summary gains a section for it only when the step ran.
 
 ```yaml
 run_reference_match: true
-reference_samplesheet: "reference/reference_samplesheet.csv"
-reference_match_key: "junction_aa,v_call"   # or "junction_aa" to match on CDR3 alone
+reference_clonotypes: "reference/prior_cohort_clones.csv"   # ONE CSV or TSV clone table
+reference_match_key: "auto"                                  # or "cdr3b"
 ```
 
-```csv
-study,file,label_cols
-prior_cohort,prior_cohort_airr.tsv,
-clones_of_interest,clones_of_interest.csv,Putative Target
-```
+Setting `--reference_clonotypes` without `--run_reference_match true` only prints a warning and skips the step; `--run_reference_match true` without a table stops the run.
 
-Setting `--reference_samplesheet` without `--run_reference_match true` only prints a warning and skips the step; `--run_reference_match true` without a samplesheet stops the run.
+**Reference table.** One CSV or TSV (separator detected, `.gz` allowed): an AIRR rearrangement table or any clone list. Columns are auto-detected, case-insensitively; only CDR3β is required.
 
-`--reference_samplesheet` is either a single reference table, or a CSV listing several:
-
-| Column | Required | Description |
+| Content | Accepted column names | Required |
 |---|---|---|
-| `study` | recommended | Name of the reference set (default: the file name) |
-| `file` | yes | Reference table, relative to the samplesheet or absolute |
-| `cdr3_col`, `v_col`, `count_col`, `freq_col`, `patient_col` | optional | Column names in that table when not auto-detected |
-| `label_cols` | optional | `;`-separated annotation columns carried into the matches (e.g. `Putative Target;Post CAN3110`) |
+| CDR3β amino acid | `junction_aa`, `cdr3_aa`, `cdr3aa`, `cdr3b`, `cdr3_beta`, `cdr3`, `aminoAcid`, `TCR_ Clonotype` | yes |
+| V / J gene of β | `v_call`, `v_gene`, `vGeneName`, `trbv` / `j_call`, `j_gene`, `jGeneName`, `trbj` | no |
+| CDR3α, V / J of α | `cdr3a`, `cdr3_alpha` / `trav`, `v_alpha` / `traj`, `j_alpha` | no |
+| Count or frequency | `duplicate_count`, `templates`, `count` / `frequency`, `freq`, `productive_frequency` | no |
+| Patient | `patient`, `subject_id`, `subject`, `donor` | no |
+| Annotation | `antigen`, `epitope`, `putative_target`, `label`, `species` | no |
 
-Reference tables are AIRR rearrangement TSVs or any CSV/TSV clone list. Only a CDR3 amino-acid column is required; auto-detected names are `junction_aa`, `cdr3_aa`, `cdr3aa`, `cdr3b`, `cdr3`, `aminoAcid`, `TCR_ Clonotype` (CDR3), `v_call`, `v_gene`, `vGeneName` (V gene), `duplicate_count`, `templates`, `count` (count), `frequency`, `freq`, `productive_frequency` (frequency), `patient`, `subject_id` (patient) and `antigen`, `epitope`, `putative_target` (annotation). Clones match exactly on `--reference_match_key`: `junction_aa,v_call` (default; V genes compared at gene level, Adaptive names mapped to IMGT) or `junction_aa`. A reference without V genes is matched on CDR3 alone. Similarity-based matching (TCRdist3 / GLIPH2) is not implemented yet (TODO in `bin/reference_match.py`).
+Rows whose V or J gene belongs to another chain (TRA, TRD, TRG) are ignored. The reference is named after its file.
+
+**Matching** (`--reference_match_key auto`, the default) is always on the TCR β chain, and uses more of the receptor when the data have it:
+
+1. CDR3β amino acid, exact.
+2. plus the **V and J genes** of β, when the reference lists them for every row (compared at gene level, allele dropped; Adaptive names such as `TCRBV05-01` are mapped to IMGT `TRBV5-1`).
+3. Reference clones that carry **CDR3α** are matched on CDR3α + CDR3β when the run has paired α/β clones (single-cell runs). The run's paired table has no genes, so this key is CDR3 only. For a bulk run, which is β only, the α chain is not used and these clones are matched on β.
+
+`--reference_match_key cdr3b` matches on CDR3β alone. Whatever the key, the reference's V/J genes (β and α), patient and annotation are reported next to every match, and the `match_key` column says what was used. Similarity-based matching (TCRdist3 / GLIPH2) is not implemented yet (TODO in `bin/reference_match.py`).
 
 | Output | Contents |
 |---|---|
-| `reference/reference_matches.tsv` | Every (sample, matched clone): count and frequency in this run and in the reference, reference patient and annotations, match key |
+| `reference/reference_matches.tsv` | Every (sample, matched clone): count and frequency in this run and in the reference, the run's and the reference's V/J genes, reference patient and annotation, match key |
 | `reference/per_sample/<sample>_reference_matches.tsv` | The same, per sample |
-| `reference/reference_overlap_summary.tsv` | Per sample and per patient x reference: clones, shared clones, fraction of clones / repertoire shared, fraction of the reference found, Jaccard, Morisita-Horn (needs reference counts or frequencies) |
+| `reference/reference_overlap_summary.tsv` | Per sample and per patient x match key: clones, shared clones, fraction of clones / repertoire shared, fraction of the reference found, Jaccard, Morisita-Horn (needs reference counts or frequencies) |
+| `reference/reference_sample_metadata.tsv` | The samplesheet's columns (timepoint, condition, origin...) used to place the matches in the report |
+
+The Master Summary section shows the share of each sample's repertoire in reference clones (coloured by origin or condition), a heat map of which reference clone is in which sample, each clone's frequency over the timepoints of each patient, the overlap per patient and the matched clones with where they were found, and a short guide to interpreting them.
 
 ### Clonotype clustering and Master Summary (both modalities)
 
@@ -326,9 +331,9 @@ All parameters and their defaults are in `nextflow.config`. Supply non-default v
 | `--compartment_col` | `origin` | Samplesheet column naming each sample's compartment (e.g. CSF, blood, tumour) |
 | `--compartment_match_key` | `junction_aa,v_call` | Clone key for the compartment comparison (or `junction_aa`) |
 | `--compartment_top_n` | `15` | Clones per compartment drawn in the flow diagrams |
-| `--run_reference_match` | `false` | Turn on the cross-study comparison (off by default; needs `--reference_samplesheet`) |
-| `--reference_samplesheet` | — | Reference clonotype sets for the cross-study comparison |
-| `--reference_match_key` | `junction_aa,v_call` | Exact-match key for the reference comparison (or `junction_aa`) |
+| `--run_reference_match` | `false` | Turn on the cross-study comparison (off by default; needs `--reference_clonotypes`) |
+| `--reference_clonotypes` | — | One reference clone table (CSV/TSV) for the cross-study comparison |
+| `--reference_match_key` | `auto` | `auto`: CDR3β plus V/J genes and CDR3α when available; `cdr3b`: CDR3β only |
 
 **Clustering**
 

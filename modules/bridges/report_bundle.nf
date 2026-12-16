@@ -47,6 +47,6 @@ process REPORT_BUNDLE {
         done
     done
     echo "${route}" > report_bundle/route.txt
-    printf 'key\tvalue\nroute\t%s\nproject_name\t%s\ntcrdist_radius\t%s\n' "${route}" "${params.project_name}" "${params.tcrdist_radius}" > report_bundle/run_info.tsv
+    printf 'key\tvalue\nroute\t%s\nproject_name\t%s\ntcrdist_radius\t%s\n' "${route}" "${params.project_name ?: 'tcrtoolkit'}" "${params.tcrdist_radius}" > report_bundle/run_info.tsv
     """
 }

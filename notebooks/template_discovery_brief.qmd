@@ -2120,6 +2120,13 @@ def plot_public_clones_upset(concat_df, subject_col, min_shared_patients=2):
     if upset_data.empty:
         print("No data available to plot.")
         return
+
+    # UpSet needs at least one clone shared by min_shared_patients patients to draw a column;
+    # with none (e.g. unrelated patients) it fails on an empty plot.
+    n_patients_per_clone = upset_data.index.to_frame(index=False).sum(axis=1)
+    if not (n_patients_per_clone >= min_shared_patients).any():
+        print(f"No clone is shared by {min_shared_patients} or more patients; skipping the UpSet plot.")
+        return
     
     # --- 3. Build and Render the UpSet Plot ---
     try:
@@ -2177,7 +2184,7 @@ def plot_public_clones_upset(concat_df, subject_col, min_shared_patients=2):
         plt.close(fig)
         print("\n:::\n")
 
-    except TypeError as e:
+    except (TypeError, IndexError) as e:
         print(f"Warning: UpSetPlot encountered a rendering error ({e}).")
         print("This typically happens if only one intersection group remains after filtering.")
         
