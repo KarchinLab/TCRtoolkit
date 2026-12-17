@@ -56,5 +56,8 @@ process CONSENSUS_CLUSTERING {
       -P min_cluster_size_plot=${params.consensus_min_cluster_size_plot} \\
       -P top_n_clusters=${params.consensus_top_n_clusters} \\
       -P report_label="${project_name} Consensus Clustering"
+
+    # SVG + PNG copies of the saved interactive figures (skipped without kaleido)
+    tcrtk_export_figures.py Clonotype_Clustering_Consensus_Report/figures/report || true
     """
 }

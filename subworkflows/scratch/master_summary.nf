@@ -17,6 +17,12 @@ workflow MASTER_SUMMARY_SW {
     marker_table        // SC_MARKER_EXPRESSION's marker_expression.tsv, or NO_FILE
     export_cells
 
+    vdj_qc_tables       // run-level steps of the pipeline walkthrough; [] where not run
+    pseudobulk_tables
+    sample_tables
+    compare_tables
+    repertoire_tables
+
     rollup_tables
     tcell_tables
     conga_tables
@@ -40,6 +46,11 @@ workflow MASTER_SUMMARY_SW {
     MASTER_SUMMARY(
         marker_table,
         export_cells,
+        vdj_qc_tables,
+        pseudobulk_tables,
+        sample_tables,
+        compare_tables,
+        repertoire_tables,
         rollup_tables,
         tcell_tables,
         conga_tables,
@@ -58,5 +69,6 @@ workflow MASTER_SUMMARY_SW {
     report_html = MASTER_SUMMARY.out.report_html
     tables      = MASTER_SUMMARY.out.tables
     figures     = MASTER_SUMMARY.out.figures
+    gex_figures = MASTER_SUMMARY.out.gex_figures
     gex_html    = MASTER_SUMMARY.out.gex_html
 }

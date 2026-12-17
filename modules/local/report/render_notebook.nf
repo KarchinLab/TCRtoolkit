@@ -69,6 +69,8 @@ process RENDER_NOTEBOOK {
         ${project_dir_arg} \\
         ${keep_ipynb_arg} \\
         --to html
+    # SVG + PNG copies of the figures the notebook saved (skipped without kaleido)
+    if [ -d figures ]; then tcrtk_export_figures.py figures || true; fi
     ${flatten_cmd}
     """
 

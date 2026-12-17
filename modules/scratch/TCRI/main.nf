@@ -71,6 +71,9 @@ process TCRI {
       -P min_clone_size_for_assoc=${params.tcri_min_clone_size_for_assoc} \
       -P top_n_high_tcri_clones=${params.tcri_top_n_high_clones} \
       -P report_label="${project_name} TCRi"
+
+    # SVG + PNG copies of the saved interactive figures (skipped without kaleido)
+    tcrtk_export_figures.py TCRi_Report/figures/report || true
     """
 }
 

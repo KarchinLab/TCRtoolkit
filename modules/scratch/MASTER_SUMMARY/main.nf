@@ -21,6 +21,16 @@ process MASTER_SUMMARY {
       // the modules behind the sections still rendered here (consensus clustering and the
       // GEX section); the run-level QC, repertoire and clustering tables go to the report
       // notebooks through REPORT_BUNDLE.
+      // The run-level steps of the pipeline walkthrough (VDJ QC -> pseudobulk gate ->
+      // per-sample -> repertoire -> comparison). Same directories REPORT_BUNDLE gives the
+      // notebooks; the walkthrough quotes each step's headline numbers and points at the
+      // report that holds it in full.
+      path vdj_qc_tables,     stageAs: 'intables/vdj_qc/*'
+      path pseudobulk_tables, stageAs: 'intables/pseudobulk/*'
+      path sample_tables,     stageAs: 'intables/sample/*'
+      path compare_tables,    stageAs: 'intables/compare/*'
+      path repertoire_tables, stageAs: 'intables/repertoire/*'
+
       path rollup_tables,     stageAs: 'intables/rollup/*'
       path tcell_tables,      stageAs: 'intables/tcell/*'
       path conga_tables,      stageAs: 'intables/conga/*'
@@ -49,6 +59,7 @@ process MASTER_SUMMARY {
       // GEX route only: the single-cell GEX section rendered on its own.
       path "SC_GEX_Report.html",              emit: gex_html, optional: true
       path "SC_GEX_Report/tables/*",          emit: gex_tables, optional: true
+      path "SC_GEX_Report/figures/*",         emit: gex_figures, optional: true
 
     script:
     """
@@ -68,14 +79,19 @@ process MASTER_SUMMARY {
     gex=false
     if [ -s intables/tcell/tcr_export_cells_with_embedding.tsv ]; then gex=true; else cp _sc_gex_stub.qmd _sc_gex.qmd; fi
 
-    # The Discovery Brief's sections open the report; without the report notebooks a note
-    # stands in under the included name.
+    # The Discovery Brief, split into one file per section so the walkthrough can place each
+    # under the step that produced it (bin/split_brief.py always writes every _brief_*.md, so
+    # the walkthrough's includes resolve either way). Without the report notebooks there is no
+    # Brief: the files are empty and one note says why.
     if [ -s in_discovery_brief.md ]; then
-      cp -L in_discovery_brief.md _discovery_brief.md
+      split_brief.py in_discovery_brief.md .
     else
+      for f in intro clonality overlap persistence dynamics tcrdist vdjdb publicity phenotype other; do
+        : > _brief_\$f.md
+      done
       printf '%s\\n' '::: {.callout-note appearance="simple"}' \
         'The repertoire findings (clonality, overlap, clonal dynamics, TCRdist3 networks, VDJdb and publicity) come from the report notebooks, which did not run (`--run_reports false`).' \
-        ':::' > _discovery_brief.md
+        ':::' > _brief_intro.md
     fi
 
     common=(
@@ -101,5 +117,8 @@ process MASTER_SUMMARY {
       mkdir -p SC_GEX_Report/tables SC_GEX_Report/figures
       quarto render SC_GEX_Report.qmd "\${common[@]}" -P outdir="SC_GEX_Report"
     fi
+
+    # SVG + PNG copies of the saved interactive figures (skipped without kaleido)
+    tcrtk_export_figures.py Master_Summary_Report/figures/report SC_GEX_Report/figures/report || true
     """
 }

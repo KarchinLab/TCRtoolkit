@@ -29,6 +29,26 @@
     border-radius: 4px;
     margin-bottom: 0.5rem;
   }
+  /* Figure captions ("**Figure 3. Title.** text") set apart from the body text. */
+  .quarto-figure figcaption,
+  .cell-output-display + p > strong:first-child {
+    font-size: 0.86rem;
+    color: #444;
+  }
+  .cell-output-display + p {
+    font-size: 0.86rem;
+    color: #444;
+    line-height: 1.45;
+    margin: 0.35rem 0 1.6rem 0;
+    max-width: 62em;
+  }
+  /* Plotly figures: room to breathe, and never wider than the page. */
+  .plotly.html-widget, .js-plotly-plot { margin: 0.4rem 0 0.6rem 0; max-width: 100%; }
+  /* Printing / PDF: no page break inside a figure or its caption. */
+  @media print {
+    .cell-output-display, .quarto-figure, .fig-box { break-inside: avoid; }
+    .panel-tabset .tab-content > .tab-pane { display: block !important; }
+  }
   /* Figures outside a tabset (rt_show_box): framed like a tab panel, scrolling sideways when wide. */
   .fig-box {
     border: 1px solid #dee2e6;

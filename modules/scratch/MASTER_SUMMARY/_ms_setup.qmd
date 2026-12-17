@@ -18,6 +18,17 @@ suppressPackageStartupMessages({
 dir.create(file.path(params$outdir, "tables"),  recursive = TRUE, showWarnings = FALSE)
 dir.create(file.path(params$outdir, "figures"), recursive = TRUE, showWarnings = FALSE)
 
+# Every figure shown is also saved, in report order, to <figures>/report/: interactive ones as
+# .html + .json (SVG/PNG where the kaleido exporter exists), static ones as PNG + SVG. The
+# same step applies the shared publication style. See bin/tcrtk_figures.R.
+local({
+  src <- Sys.which("tcrtk_figures.R")
+  if (nzchar(src)) {
+    source(src, local = globalenv())
+    tcrtk_figures_init(file.path(params$outdir, "figures", "report"))
+  }
+})
+
 `%||%` <- function(a, b) if (!is.null(a) && length(a) > 0 && !all(is.na(a))) a else b
 
 # ── Input access ────────────────────────────────────────────────────────────
@@ -87,20 +98,22 @@ theme_ms <- function(base_size = params$base_size) {
 #
 # Every figure supports: hover for exact values, drag to zoom, double-click to reset,
 # click legend entries to toggle series.
-pal <- c("#2c7fb8", "#d95f02", "#7570b3", "#1b9e77",
-         "#e7298a", "#66a61e", "#e6ab02", "#a6761d")
+# Colour-blind-checked categorical order, shared with every report (bin/tcrtk_figures.R).
+pal <- c("#2a78d6", "#eb6834", "#1baf7a", "#eda100",
+         "#e87ba4", "#008300", "#6250d6", "#e34948")
 
+# The camera button downloads an SVG: vector, editable, ready for a figure panel.
 pconf <- function(p) {
   plotly::config(p, displaylogo = FALSE,
                  modeBarButtonsToRemove = c("select2d", "lasso2d"),
-                 toImageButtonOptions = list(format = "png", scale = 2))
+                 toImageButtonOptions = list(format = "svg", scale = 1))
 }
 
 ttl <- function(t) list(text = t, x = 0, xanchor = "left",
                         font = list(size = params$base_size + 4))
 
 # Horizontal bar. df: cat (chr), val (num), hover (chr)
-hbar <- function(df, title, xlab, colour = "#2c7fb8", height = 440, tickformat = NULL) {
+hbar <- function(df, title, xlab, colour = "#2a78d6", height = 440, tickformat = NULL) {
   df <- df[order(df$val), , drop = FALSE]
   df$cat <- factor(df$cat, levels = unique(df$cat))
   pconf(plotly::plot_ly(df, x = ~val, y = ~cat, type = "bar", orientation = "h", textposition = "none",
@@ -345,6 +358,79 @@ clone_key_html <- function(keys, cdr3, detail, cols) {
            '<code>%s</code> <span style="color:#52514e;">%s</span></span>'),
     cols[[keys[i]]], i, htmltools::htmlEscape(cdr3[i]), htmltools::htmlEscape(detail[i])), character(1))
   paste(items, collapse = "")
+}
+
+# ── Pipeline walkthrough helpers ────────────────────────────────────────────
+# The walkthrough has one section per pipeline step, in the order the steps ran. Each one
+# states what the step did, its headline numbers, how to read them, and where its full
+# output lives. A step that did not run on this route says so instead of rendering blank.
+
+# Headline numbers as a row of cards. items: list of list(value=, label=, sub=)
+# *_html() returns the markup, for a chunk that cat()s several pieces (`output: asis`);
+# the plain name wraps it for a chunk whose last value is the strip.
+statstrip_html <- function(items) {
+  items <- Filter(function(x) !is.null(x$value) && !is.na(x$value) && nzchar(as.character(x$value)), items)
+  if (!length(items)) return("")
+  cards <- vapply(items, function(x) sprintf(
+    paste0('<div style="flex:1 1 150px;min-width:140px;max-width:260px;padding:0.75rem 0.9rem;',
+           'border:1px solid #e3e3e0;border-left:3px solid #2a78d6;border-radius:4px;',
+           'background:#fcfcfb;">',
+           '<div style="font-size:1.45rem;font-weight:650;color:#1a1a1a;line-height:1.1;">%s</div>',
+           '<div style="font-size:0.8rem;color:#555;margin-top:0.2rem;">%s</div>%s</div>'),
+    htmltools::htmlEscape(as.character(x$value)), htmltools::htmlEscape(x$label),
+    if (is.null(x$sub)) "" else sprintf(
+      '<div style="font-size:0.72rem;color:#888;margin-top:0.15rem;">%s</div>',
+      htmltools::htmlEscape(x$sub))), character(1))
+  paste0('\n<div style="display:flex;flex-wrap:wrap;gap:0.6rem;margin:0.9rem 0 1.1rem 0;">',
+         paste(cards, collapse = ""), '</div>\n\n')
+}
+statstrip <- function(items) {
+  h <- statstrip_html(items)
+  if (!nzchar(h)) invisible(NULL) else knitr::asis_output(h)
+}
+
+# "Where to find it": each output of a step and what it holds.
+outputs_html <- function(...) {
+  rows <- list(...)
+  rows <- Filter(function(r) length(r) >= 2, rows)
+  if (!length(rows)) return("")
+  # One line per row with no leading spaces: pandoc reads a line indented by four spaces
+  # as a code block, which would print the HTML instead of rendering it.
+  td <- 'padding:5px 10px;border-bottom:1px solid #f0f0ef;'
+  body <- vapply(rows, function(r) sprintf(
+    '<tr><td style="%swhite-space:nowrap;"><code>%s</code></td><td style="%s">%s</td></tr>',
+    td, htmltools::htmlEscape(r[[1]]), td, r[[2]]), character(1))
+  paste0(
+    '\n<details style="margin:0.6rem 0 1.2rem 0;"><summary style="cursor:pointer;font-weight:600;',
+    'font-size:0.9rem;color:#2a78d6;">Where to find this step\'s output</summary>',
+    '<table style="border-collapse:collapse;width:100%;font-size:0.85rem;margin-top:0.5rem;">',
+    '<thead><tr><th style="text-align:left;padding:5px 10px;background:#f7f7f8;">File</th>',
+    '<th style="text-align:left;padding:5px 10px;background:#f7f7f8;">What it holds</th></tr></thead>',
+    '<tbody>', paste(body, collapse = ""), '</tbody></table></details>\n\n')
+}
+outputs_tbl <- function(...) {
+  h <- outputs_html(...)
+  if (!nzchar(h)) invisible(NULL) else knitr::asis_output(h)
+}
+
+# A step that did not run: say so, and why, rather than leaving the section blank.
+step_skipped <- function(reason) note(paste0("**This step did not run.** ", reason))
+note_html <- function(txt) paste0("\n::: {.callout-note appearance=\"simple\"}\n", txt, "\n:::\n\n")
+
+# One value from a metric/value roll-up (the shape every module writes).
+roll_val <- function(df, pattern) {
+  if (!have(df) || ncol(df) < 2) return(NULL)
+  i <- grep(pattern, df[[1]], ignore.case = TRUE)
+  if (!length(i)) return(NULL)
+  v <- trimws(as.character(df[[2]][i[1]]))
+  if (!nzchar(v) || is.na(v)) NULL else v
+}
+
+# Thousands separators for a number that may arrive as text.
+fmt_n <- function(x, digits = 0) {
+  v <- suppressWarnings(as.numeric(x))
+  if (length(v) != 1 || is.na(v)) return(x)
+  scales::comma(v, accuracy = if (digits > 0) 10^(-digits) else 1)
 }
 
 itable <- function(df, caption = NULL, pageSize = 10, ...) {

@@ -1,0 +1,528 @@
+<!-- The pipeline walkthrough: one section per step, in the order the steps ran. Each one says
+     what the step did, gives its headline numbers, explains how to read them, points at the
+     report that holds the step in full, and carries the Discovery Brief section the step
+     produced (split by bin/split_brief.py; an absent section is an empty file). A step that
+     did not run on this route says so rather than rendering blank. -->
+
+```{r}
+#| label: pipeline-load
+# Run-level tables of the steps the walkthrough covers. Same directories the report notebooks
+# read; a step that did not run on this route stages nothing and T() returns NULL.
+vq_compact   <- T("vdj_qc", "vdj_qc_per_sample_compact.tsv")
+vq_beforeaft <- T("vdj_qc", "qc_contigs_before_after_summary.tsv")
+vq_attrition <- T("vdj_qc", "qc_filter_attrition.tsv")
+vq_overview  <- T("vdj_qc", "vdj_qc_overview_metrics.tsv")
+pb_qc        <- T("pseudobulk", "pseudobulk_qc_summary.csv")
+pb_incl      <- T("pseudobulk", "sample_inclusion_summary.csv")
+smp_stats    <- T("sample", "sample_stats.csv")
+rep_summary  <- T("repertoire", "repertoire_summary.tsv")
+rep_overlap  <- T("repertoire", "overlap_samples.tsv")
+cmp_sharing  <- T("compare", "cdr3_sharing.tsv")
+cmp_select   <- T("compare", "selection_summary.tsv")
+tcell_cov    <- T("tcell", "tcr_merge_per_sample_coverage.tsv")
+giana_roll   <- T("rollup", "giana_summary_rollup.tsv")
+gliph_roll   <- T("rollup", "gliph2_summary_rollup.tsv")
+tdist_roll   <- T("rollup", "tcrdist3_summary_rollup.tsv")
+method_pres  <- T("consensus", "method_presence_summary.tsv") %||% T("rollup", "method_presence_summary.tsv")
+
+```
+
+# How to read this report {#sec-walkthrough}
+
+The sections below follow the pipeline in the order it ran: each step takes the previous
+step's output, so reading them in order is also the audit trail from raw contigs to the
+findings. Every section states what the step did, its headline numbers, how to interpret
+them, and where the full output lives.
+
+```{r}
+#| label: pipeline-route
+#| output: asis
+routes <- list(
+  "Full single-cell (GEX + VDJ)" = c("VDJ QC", "TCR–GEX integration", "Pseudobulk gate",
+      "Per-sample repertoire", "Repertoire metrics", "Sequence clustering", "Comparison",
+      "CoNGA", "Consensus clustering", "TCRi", "Cell states and clonal programmes"),
+  "VDJ-only (no GEX object)" = c("VDJ QC", "Pseudobulk gate", "Per-sample repertoire",
+      "Repertoire metrics", "Sequence clustering", "Comparison", "Consensus clustering"),
+  "Bulk TCR repertoire (clonotype-level; no cells)" = c("Per-sample repertoire",
+      "Repertoire metrics", "Sequence clustering", "Comparison", "Consensus clustering"))
+steps_here <- routes[[route]] %||% routes[[1]]
+cat("\n**This run took the ", route, " route**, which runs these steps in order:\n\n",
+    paste0(seq_along(steps_here), ". ", steps_here, collapse = "\n"), "\n\n", sep = "")
+```
+
+{{< include ./_brief_intro.md >}}
+
+```{r}
+#| label: step-vdjqc-head
+#| output: asis
+cat("\n# VDJ QC: from Cell Ranger contigs to clean cells {#sec-step-vdjqc}\n\n")
+```
+
+**What this step did.** Read each sample's Cell Ranger contig annotations and kept only the
+receptor sequences worth analysing: productive, high-confidence, full-length contigs with a
+sensible CDR3, one contig per chain per cell. It also assigned each cell a pairing status
+(α+β, β only, α only) and a clonotype.
+
+```{r}
+#| label: step-vdjqc-stats
+if (!have(vq_compact) && !have(vq_beforeaft)) {
+  step_skipped("No VDJ QC tables were staged. On the bulk route there are no contigs to QC: the run starts from clonotype tables.")
+} else {
+  n_samp  <- if (have(vq_compact)) nrow(vq_compact) else nrow(vq_beforeaft)
+  cells   <- if (have(vq_compact) && "n_cells_total" %in% names(vq_compact)) sum(as.numeric(vq_compact$n_cells_total), na.rm = TRUE) else NA
+  paired  <- if (have(vq_compact) && "n_cells_paired" %in% names(vq_compact)) sum(as.numeric(vq_compact$n_cells_paired), na.rm = TRUE) else NA
+  before  <- if (have(vq_beforeaft)) sum(as.numeric(vq_beforeaft$contigs_before), na.rm = TRUE) else NA
+  after   <- if (have(vq_beforeaft)) sum(as.numeric(vq_beforeaft$contigs_after), na.rm = TRUE) else NA
+  clones  <- if (have(vq_compact) && "n_unique_clones" %in% names(vq_compact)) sum(as.numeric(vq_compact$n_unique_clones), na.rm = TRUE) else NA
+  statstrip(list(
+    list(value = fmt_n(n_samp), label = "Samples"),
+    list(value = fmt_n(cells),  label = "Cells with a receptor"),
+    list(value = if (is.na(paired) || is.na(cells)) NA else sprintf("%.1f%%", 100 * paired / cells),
+         label = "Cells with α+β", sub = "both chains recovered"),
+    list(value = if (is.na(after) || is.na(before)) NA else sprintf("%.1f%%", 100 * after / before),
+         label = "Contigs kept", sub = sprintf("%s of %s", fmt_n(after), fmt_n(before))),
+    list(value = fmt_n(clones), label = "Clonotypes", sub = "summed over samples")))
+}
+```
+
+**How to read it.** The share of cells with both chains is the headline quality number: 10x
+5′ VDJ chemistry typically recovers both chains in 70–90 % of T cells, and a sample well below
+its neighbours points at that library rather than at biology. Contigs kept is normally
+85–95 %; a much lower value means the QC filters removed real signal, so check which filter
+in the attrition table. Clonotypes summed over samples counts the same clone once per sample
+it appears in.
+
+```{r}
+#| label: step-vdjqc-figs
+#| output: asis
+if (have(vq_beforeaft)) {
+  d <- vq_beforeaft
+  d$retained <- as.numeric(d$contigs_after) / pmax(as.numeric(d$contigs_before), 1)
+  d <- d[order(d$retained), , drop = FALSE]
+  dd <- data.frame(cat = as.character(d$sample), val = d$retained,
+                   hover = sprintf("<b>%s</b><br>%s of %s contigs kept (%.1f%%)",
+                                   d$sample, scales::comma(as.numeric(d$contigs_after)),
+                                   scales::comma(as.numeric(d$contigs_before)), 100 * d$retained))
+  emit_widget(figcap(
+    hbar(dd, "Contigs kept through VDJ QC", "Fraction of contigs kept",
+         height = max(320, 22 * nrow(dd) + 140), tickformat = ".0%"),
+    "W1", "Contig retention per sample",
+    "Each sample's share of Cell Ranger contigs that passed QC, worst first. A sample far to the left lost most of its contigs: check the attrition table for which filter removed them."))
+}
+```
+
+```{r}
+#| label: step-vdjqc-outputs
+outputs_tbl(
+  list("report/vdj_qc/VDJ_QC_analysis.html", "The full VDJ QC report: per-sample contig retention, chain pairing, CDR3 lengths, V/J gene usage and clonality."),
+  list("VDJ_QC/figures/", "Every figure of that report, saved as PNG and SVG, plus <code>figures/report/</code> with the interactive copies."),
+  list("VDJ_QC/tables/qc_filter_attrition.tsv", "Cells and contigs remaining after each filter, in order: which filter removed what."),
+  list("VDJ_QC/tables/pairing_status_all.tsv", "One row per cell: chains, CDR3s, V/J genes, clonotype and pairing status."),
+  list("VDJ_QC/tables/contigs_after_qc.tsv", "Every contig that passed, with its sequence regions."))
+```
+
+```{r}
+#| label: step-tcell
+#| output: asis
+# One chunk: this whole step only exists on the GEX route, heading included.
+if (has_gex) {
+  cat("\n# TCR\u2013GEX integration: receptors onto cells {#sec-step-tcell}\n\n")
+  cat("**What this step did.** Joined each cell's receptor to its transcriptome by cell",
+      "barcode, then took the T cells forward: the object every GEX-dependent step below",
+      "works on.\n\n")
+  if (!have(tcell_cov) && !have(tcell_roll)) {
+    cat(note_html("The TCR\u2013GEX integration tables were not staged, although the run has a GEX object."))
+  } else {
+    matched <- if (have(tcell_cov) && "matched_keys" %in% names(tcell_cov)) sum(as.numeric(tcell_cov$matched_keys), na.rm = TRUE) else NA
+    tcr     <- if (have(tcell_cov) && "tcr_cells" %in% names(tcell_cov)) sum(as.numeric(tcell_cov$tcr_cells), na.rm = TRUE) else NA
+    gexc    <- if (have(tcell_cov) && "gex_cells" %in% names(tcell_cov)) sum(as.numeric(tcell_cov$gex_cells), na.rm = TRUE) else NA
+    cat(statstrip_html(list(
+      list(value = fmt_n(gexc), label = "Cells in the GEX object"),
+      list(value = fmt_n(matched), label = "Cells with a receptor", sub = "barcode matched in both"),
+      list(value = if (is.na(matched) || is.na(tcr)) NA else sprintf("%.1f%%", 100 * matched / tcr),
+           label = "TCR cells matched", sub = "of cells with a receptor"))))
+  }
+  cat("
+**How to read it.** The share of TCR cells matched is the number to check. Paired 5\u2032 GEX
+and VDJ libraries from the same cells normally match 70\u201395 %. A sample at a few percent is
+almost always a library pairing problem rather than biology, because unrelated 10x libraries
+share barcodes at only about 0.5 %. The per-sample coverage table makes this visible one
+library at a time. Cells in the GEX object without a receptor are expected: not every cell is
+a T cell.\n\n")
+}
+```
+
+```{r}
+#| label: step-tcell-outputs
+if (has_gex) outputs_tbl(
+  list("report/tcell_integration/", "The full integration report: barcode matching, cell states, clone sizes on the UMAP."),
+  list("TCell_Integration/.../tables/tcr_merge_per_sample_coverage.tsv", "Per sample: GEX cells, TCR cells and how many matched — the table to check a suspect library against."),
+  list("TCell_Integration/.../figures/", "Saved figures, interactive and static."))
+```
+
+```{r}
+#| label: step-pseudobulk-head
+#| output: asis
+cat("\n# Pseudobulk QC gate: which samples go forward {#sec-step-pseudobulk}\n\n")
+```
+
+**What this step did.** Collapsed each sample's cells into a clonotype table (the pseudobulk
+repertoire) and applied the inclusion rules: a sample needs enough clones and enough cells to
+support repertoire statistics, and needs a patient and timepoint in the sample sheet for any
+comparison across time.
+
+```{r}
+#| label: step-pseudobulk
+if (!have(pb_qc) && !have(pb_incl)) {
+  step_skipped("No pseudobulk QC tables were staged. The bulk route starts from clonotype tables, so this gate does not apply.")
+} else {
+  n_in  <- if (have(pb_qc) && "pass" %in% names(pb_qc)) sum(toupper(trimws(pb_qc$pass)) == "PASS", na.rm = TRUE) else NA
+  n_all <- if (have(pb_qc)) nrow(pb_qc) else NA
+  statstrip(list(
+    list(value = fmt_n(n_all), label = "Samples reaching the gate"),
+    list(value = fmt_n(n_in), label = "Samples passing", sub = "carried into every step below"),
+    list(value = if (is.na(n_in) || is.na(n_all)) NA else fmt_n(n_all - n_in),
+         label = "Samples removed", sub = "too few clones or cells")))
+}
+```
+
+```{r}
+#| label: step-pseudobulk-table
+if (have(pb_incl)) itable(pb_incl, caption = "Why each sample was included or removed", pageSize = 10)
+```
+
+**How to read it.** Every number in the rest of this report refers to the samples that passed.
+A removed sample is not a failed experiment: a sample with very few T cells cannot support
+diversity or overlap statistics, and leaving it in would distort the cohort. The inclusion
+table gives each sample's reason; samples dropped for a missing patient or timepoint can be
+recovered simply by completing the sample sheet and re-running.
+
+```{r}
+#| label: step-pseudobulk-outputs
+outputs_tbl(
+  list("report/template_qc/", "The QC &amp; Run Info report: run parameters, this gate, and every QC figure in full."),
+  list("pseudobulk_qc/sample_inclusion_summary.csv", "One row per sample: included or removed, and why."),
+  list("pseudobulk_qc/pseudobulk_qc_summary.csv", "Clone and cell counts per sample against the thresholds."))
+```
+
+```{r}
+#| label: step-sample-head
+#| output: asis
+cat("\n# Per-sample repertoire: clonality and diversity {#sec-step-sample}\n\n")
+```
+
+**What this step did.** Measured each sample's repertoire on its own: how many distinct clones
+it holds, how evenly the cells are spread over them (clonality and the Simpson index), CDR3
+length, V and J gene usage, convergent recombination, and the generation probability of each
+receptor (OLGA).
+
+```{r}
+#| label: step-sample
+if (!have(smp_stats)) {
+  step_skipped("No per-sample statistics were staged for this run.")
+} else {
+  cl <- suppressWarnings(as.numeric(smp_stats$clonality))
+  nc <- suppressWarnings(as.numeric(smp_stats$num_clones))
+  statstrip(list(
+    list(value = fmt_n(nrow(smp_stats)), label = "Samples measured"),
+    list(value = fmt_n(sum(nc, na.rm = TRUE)), label = "Clones", sub = "summed over samples"),
+    list(value = if (all(is.na(cl))) NA else sprintf("%.3f", median(cl, na.rm = TRUE)),
+         label = "Median clonality", sub = "0 = even, 1 = one clone"),
+    list(value = if (all(is.na(cl))) NA else sprintf("%.3f – %.3f", min(cl, na.rm = TRUE), max(cl, na.rm = TRUE)),
+         label = "Clonality range", sub = "across samples")))
+}
+```
+
+**How to read it.** Clonality is 1 − normalised Shannon entropy: 0 means every clone is the
+same size, and values approaching 1 mean a few clones dominate. In tumour and post-treatment
+samples a rise in clonality usually means clonal expansion, but it also rises when a sample
+simply has few cells, so always read it next to the cell count in the same row. The Simpson
+index is the probability that two cells drawn at random share a clone, which is the same
+signal from the other direction. Convergent recombination — different nucleotide sequences
+encoding one CDR3 amino acid sequence — is evidence of antigen-driven selection, because
+independent rearrangements converged on the same receptor.
+
+{{< include ./_brief_clonality.md >}}
+
+```{r}
+#| label: step-sample-outputs
+outputs_tbl(
+  list("report/template_details_sample/", "The Details: Sample report — per-sample clonality, gene usage, CDR3 length, VDJdb and TCRdist in full."),
+  list("sample/sample_stats.csv", "One row per sample: clones, clonality, Simpson index, CDR3 length, convergence."),
+  list("results/", "The core tables every figure in the reports is drawn from."))
+```
+
+```{r}
+#| label: step-repertoire-head
+#| output: asis
+cat("\n# Repertoire metrics: clone sizes and sharing {#sec-step-repertoire}\n\n")
+```
+
+**What this step did.** Put the samples on a common footing: the distribution of clone sizes
+per sample, and how much any two samples share.
+
+```{r}
+#| label: step-repertoire
+if (!have(rep_summary) && !have(rep_overlap)) {
+  step_skipped("No repertoire metrics were staged for this run.")
+} else {
+  statstrip(list(
+    list(value = if (have(rep_summary)) fmt_n(nrow(rep_summary)) else NA, label = "Samples"),
+    list(value = if (have(rep_overlap)) fmt_n(nrow(rep_overlap)) else NA,
+         label = "Sample pairs compared", sub = "overlap computed for each")))
+}
+```
+
+```{r}
+#| label: step-repertoire-table
+if (have(rep_summary)) itable(rep_summary, caption = "Repertoire summary per sample", pageSize = 10)
+```
+
+**How to read it.** Clone-size bins say whether a repertoire is made of many small clones
+(a broad, mostly naive or newly recruited response) or a few large ones (an established,
+expanded response). Overlap between samples of one patient over time is the clean signal:
+clones persisting across timepoints are the ones to follow. Overlap between different
+patients is normally small, and what there is tends to be public clones with near-germline
+receptors rather than a shared response.
+
+{{< include ./_brief_overlap.md >}}
+{{< include ./_brief_persistence.md >}}
+
+```{r}
+#| label: step-repertoire-outputs
+outputs_tbl(
+  list("report/template_details_compare/", "The Details: Comparison report — overlap, sharing and selection in full."),
+  list("repertoire/repertoire_summary.tsv", "Per sample: clone counts and size distribution."),
+  list("repertoire/overlap_samples.tsv", "Pairwise overlap between samples."))
+```
+
+```{r}
+#| label: step-clustering-head
+#| output: asis
+cat("\n# Sequence clustering: grouping similar receptors {#sec-step-clustering}\n\n")
+```
+
+**What this step did.** Ran the sequence-similarity methods, each per patient: GIANA (CDR3β
+geometry with the V gene), GLIPH2 (shared CDR3β motifs) and TCRdist3 (biochemical distance
+over the CDR loops). Receptors that recognise the same epitope are usually similar rather than
+identical, so each method proposes groups of receptors that may share a specificity.
+
+```{r}
+#| label: step-clustering
+if (!have(giana_roll) && !have(gliph_roll) && !have(tdist_roll)) {
+  step_skipped("No sequence-clustering roll-ups were staged (clustering off, or no patient had enough clonotypes).")
+} else {
+  statstrip(list(
+    list(value = roll_val(giana_roll, "cluster") %||% NA, label = "GIANA clusters"),
+    list(value = roll_val(gliph_roll, "cluster|motif") %||% NA, label = "GLIPH2 groups"),
+    list(value = roll_val(tdist_roll, "cluster") %||% NA, label = "TCRdist3 clusters",
+         sub = sprintf("radius %s", as_str1(params$tcrdist_radius)))))
+}
+```
+
+```{r}
+#| label: step-clustering-table
+if (have(method_pres)) itable(method_pres, caption = "How many clonotypes each method placed in a cluster", pageSize = 10)
+```
+
+**How to read it.** The three methods disagree by design, because each defines similarity
+differently, and that disagreement is what the consensus step below exploits. Do not read a
+single method's cluster as a finding on its own. GIANA cluster numbers are not reproducible
+between runs — it assigns them in thread-completion order — so refer to a cluster by its
+members, never by its number.
+
+{{< include ./_brief_tcrdist.md >}}
+{{< include ./_brief_vdjdb.md >}}
+
+```{r}
+#| label: step-clustering-outputs
+outputs_tbl(
+  list("report/template_details_patient/", "The Details: Patient report — each method's clusters, motifs and networks."),
+  list("bridge/cluster_rollup/", "Per-method cluster tables and the clonotype-to-cluster map."),
+  list("giana/, gliph2/, tcrdist3/", "Each method's raw output."))
+```
+
+```{r}
+#| label: step-compare-head
+#| output: asis
+cat("\n# Comparison across samples and time {#sec-step-compare}\n\n")
+```
+
+**What this step did.** Compared repertoires: which CDR3s are shared between samples and
+patients, which clones expanded or contracted between a patient's timepoints (Fisher's exact
+test), whether V and J gene usage departs from the expected baseline (selection), and — where
+samples come from different compartments, such as blood and tumour — which clones appear in
+both.
+
+```{r}
+#| label: step-compare
+if (!have(cmp_sharing) && !have(cmp_select)) {
+  step_skipped("No comparison tables were staged. Comparison needs at least two samples sharing a patient or condition.")
+} else {
+  statstrip(list(
+    list(value = if (have(cmp_sharing)) fmt_n(nrow(cmp_sharing)) else NA,
+         label = "Shared CDR3 rows", sub = "sequences seen in more than one sample"),
+    list(value = if (have(cmp_select)) fmt_n(nrow(cmp_select)) else NA,
+         label = "Selection tests")))
+}
+```
+
+**How to read it.** An expanding clone is the signal most often followed up: it grew between
+two timepoints by more than sampling alone explains. Read expansion together with the clone's
+size, since a clone going from 1 cell to 4 is statistically weak however large the fold
+change. A clone that appears in both blood and tumour, and expands in both, is a stronger
+candidate than one confined to blood. Sharing between unrelated patients usually marks public
+clones rather than a common response.
+
+{{< include ./_brief_dynamics.md >}}
+{{< include ./_brief_publicity.md >}}
+
+```{r}
+#| label: step-compare-outputs
+outputs_tbl(
+  list("report/template_details_compare/", "The Details: Comparison report — every comparison in full."),
+  list("compare/clonal_dynamics/", "Expansion and contraction tests between timepoints."),
+  list("compare/cdr3_sharing.tsv", "Which CDR3s are shared, and by which samples."),
+  list("compare/selection_summary.tsv", "V/J usage against the baseline."))
+```
+
+```{r}
+#| label: step-conga
+#| output: asis
+# CoNGA only runs on the VDJ+GEX route, so the whole step - heading included - is conditional.
+if (have(conga_roll)) {
+  cat("\n# CoNGA: receptor and transcriptome agreement {#sec-step-conga}\n\n")
+  cat("
+**What this step did.** CoNGA is the only method here that uses the receptor and the
+transcriptome together. It builds a graph of cells by gene expression and another by receptor
+similarity, and finds cells whose neighbours in one graph are also neighbours in the other.\n\n")
+  cat(statstrip_html(list(
+    list(value = fmt_n(roll_val(conga_roll, "cells in seurat")), label = "Cells examined"),
+    list(value = fmt_n(roll_val(conga_roll, "hit|significant")), label = "CoNGA hits",
+         sub = "receptor and expression agree"),
+    list(value = if (have(conga_clusters)) fmt_n(nrow(conga_clusters)) else NA,
+         label = "Hit clusters"))))
+  cat("
+**How to read it.** A CoNGA hit is a cell whose receptor similarity and transcriptional state
+agree, which is what an antigen-driven clonal response looks like: cells sharing a receptor
+also share a programme. Two cautions. Innate-like populations (MAIT and iNKT cells) score as
+hits by construction, because their semi-invariant receptors come with a fixed phenotype and
+no conventional antigen \u2014 check the cell states of a hit cluster before calling it a
+response. And CoNGA needs enough cells per group to have power, so a small sample yielding no
+hits is not evidence of absence.\n\n")
+}
+```
+
+```{r}
+#| label: step-conga-outputs
+if (have(conga_roll)) outputs_tbl(
+  list("report/conga/", "The full CoNGA report: hit clusters, their cell states and receptors."),
+  list("CoNGA/.../tables/conga_cluster_summary.tsv", "One row per hit cluster: cells, receptors and cell states."),
+  list("CoNGA/.../figures/", "Saved figures, interactive and static."))
+```
+
+```{r}
+#| label: step-consensus-head
+#| output: asis
+cat("\n# Consensus clustering: where the methods agree {#sec-step-consensus}\n\n")
+```
+
+**What this step did.** Combined the clustering methods: two clonotypes are linked when at
+least `--consensus_min_methods` methods (default 2) put them in the same cluster, and each
+connected group of linked clonotypes is one consensus cluster. On the VDJ+GEX route CoNGA
+joins the sequence methods as a fourth, independent line of evidence.
+
+```{r}
+#| label: step-consensus-stats
+if (!have(cons_clusters) && !have(cons_roll)) {
+  step_skipped("Consensus clustering produced no clusters on this run: no two methods agreed on any pair of clonotypes.")
+} else {
+  nclu <- if (have(cons_clusters)) nrow(cons_clusters) else NA
+  ncol_ <- intersect(c("n_cells", "cells", "n"), names(cons_clusters %||% data.frame()))
+  biggest <- if (have(cons_clusters) && length(ncol_)) max(as.numeric(cons_clusters[[ncol_[1]]]), na.rm = TRUE) else NA
+  statstrip(list(
+    list(value = fmt_n(nclu), label = "Consensus clusters"),
+    list(value = fmt_n(biggest), label = "Largest cluster", sub = if (is_bulk) "clonotype rows" else "cells"),
+    list(value = roll_val(cons_roll, "method") %||% NA, label = "Methods combined")))
+}
+```
+
+**How to read it.** A cluster that independent definitions of similarity agree on is much less
+likely to be one method's artefact, so these are the strongest candidates for receptors
+sharing a specificity. Weigh them by the kind of support:
+
+- **Receptor-only methods (GIANA, GLIPH2, TCRdist3)**: the receptors are similar — a
+  sequence-level prediction of shared specificity, whatever the cells' phenotype.
+- **CoNGA as well**: the similar receptors also sit in cells with the same transcriptional
+  programme. Two independent kinds of evidence agree, which makes an antigen-driven response
+  much more likely. These are the strongest candidates.
+- **CoNGA and only one receptor method**: the expression signal may be carrying the cluster;
+  check for an innate-like population before interpreting it.
+
+```{r}
+#| label: consensus
+if (have(cons_clusters)) {
+  save_table(cons_clusters, "master_consensus_clusters.tsv")
+  d  <- cons_clusters
+  nc <- intersect(c("n_cells", "cells", "n"), names(d))
+  cc <- intersect(c("consensus_cluster", "cluster"), names(d))
+  if (!length(nc) || !length(cc)) {
+    itable(d, pageSize = 15)
+  } else {
+    dd <- data.frame(cat = as.character(d[[cc[1]]]), val = as.numeric(d[[nc[1]]]))
+    dd <- head(dd[order(-dd$val), , drop = FALSE], params$top_n_clusters)
+    dd$hover <- paste0("cluster ", dd$cat, "<br>", scales::comma(dd$val),
+                       if (is_bulk) " clonotype rows" else " cells")
+    hbar(dd, paste0("Largest consensus clusters (top ", params$top_n_clusters, ")"),
+         if (is_bulk) "Clonotype rows" else "Cells", height = 560)
+  }
+}
+```
+
+```{r}
+#| label: consensus-table
+if (have(cons_clusters)) itable(cons_clusters, caption = "Consensus clusters, their members and the methods supporting each", pageSize = 10)
+```
+
+```{r}
+#| label: step-consensus-outputs
+outputs_tbl(
+  list("report/consensus_clustering/", "The full consensus report: each cluster, its members and the methods behind it."),
+  list("Consensus_Clustering/.../tables/consensus_cluster_summary.tsv", "One row per consensus cluster: patient, members, supporting methods."),
+  list("Consensus_Clustering/.../tables/pairwise_method_overlap.tsv", "How much any two methods agreed."))
+```
+
+```{r}
+#| label: step-tcri
+#| output: asis
+# TCRi needs the transcriptome object, so it exists on the GEX route only.
+if (have(tcri_roll)) {
+  cat("\n# TCRi: immunogenicity scoring {#sec-step-tcri}\n\n")
+  cat("
+**What this step did.** Scored each cell for an immunogenic, tumour-reactive transcriptional
+programme, and summarised the score per clone.\n\n")
+  cat(statstrip_html(list(
+    list(value = fmt_n(roll_val(tcri_roll, "cells")), label = "Cells scored"),
+    list(value = fmt_n(roll_val(tcri_roll, "clone")), label = "Clones scored"),
+    list(value = if (have(tcri_scores)) fmt_n(nrow(tcri_scores)) else NA,
+         label = "High-scoring clones", sub = "top of the distribution"))))
+  cat("
+**How to read it.** The score is relative within this run, not an absolute measure of
+reactivity: it ranks cells against each other, so compare clones inside a sample rather than
+raw values across cohorts. The useful pattern is a clone that is both large and highly
+scoring, particularly when it also expands between timepoints or appears in a consensus
+cluster \u2014 those three lines of evidence are independent. A high score on a one-cell clone
+is noise.\n\n")
+}
+```
+
+```{r}
+#| label: step-tcri-outputs
+if (have(tcri_roll)) outputs_tbl(
+  list("report/tcri/", "The full TCRi report: score distributions, per-clone summaries, cell states."),
+  list("TCRi/.../tables/high_tcri_clone_summary.tsv", "The highest-scoring clones with their sizes and states."),
+  list("TCRi/.../figures/", "Saved figures, interactive and static."))
+```
+
+{{< include ./_brief_phenotype.md >}}
+{{< include ./_brief_other.md >}}

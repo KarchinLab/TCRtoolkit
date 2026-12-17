@@ -9,7 +9,10 @@ embedded in the Master Summary, takes only the CSS and plot theme.
 
 ::: {.callout-tip appearance="simple"}
 **Most figures in this report are interactive.** Hover a point or bar for exact values, drag
-to zoom, double-click to reset, and click legend entries to show or hide series.
+to zoom, double-click to reset, and click legend entries to show or hide series. The camera
+button downloads a figure as an SVG. Every figure here is also saved beside this report in
+`figures/`, interactive and as SVG + PNG for publication; `figures/index.tsv` lists them in
+the order they appear.
 :::
 
 {{< include ./_report_theme.qmd >}}

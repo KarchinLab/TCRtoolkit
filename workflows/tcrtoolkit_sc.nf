@@ -400,6 +400,22 @@ workflow TCRTOOLKIT_SC {
         MASTER_SUMMARY_SW(
             marker_table,
             rep_export,
+            // Run-level tables for the pipeline walkthrough: the same per-module sets the
+            // report notebooks get (REPORT_BUNDLE), so the walkthrough can quote each step's
+            // headline numbers whether or not the notebooks ran.
+            vdj_qc_out.qc_tables.flatten()
+                .filter { f -> !(f.name.startsWith('contigs_') || f.name == 'clonotypes_all.tsv') }
+                .collect().ifEmpty([]),
+            channel.empty().mix(PSEUDOBULK_QC_SW.out.qc_summary, PSEUDOBULK_QC_SW.out.v_family,
+                                PSEUDOBULK_QC_SW.out.inclusion)
+                .collect().ifEmpty([]),
+            channel.empty()
+                .mix(BULKTCR_ANALYSIS.out.sample_stats, BULKTCR_ANALYSIS.out.v_family,
+                     BULKTCR_ANALYSIS.out.j_family, tcr_tracking)
+                .collect().ifEmpty([]),
+            BULKTCR_ANALYSIS.out.shared_cdr3.mix(BULKTCR_ANALYSIS.out.selection_files)
+                .flatten().collect().ifEmpty([]),
+            repertoire_tables.flatten().collect().ifEmpty([]),
             CLONOTYPE_CLUSTERING.out.rollup_tables,
             tcell_tables.flatten().collect().ifEmpty([]),
             conga_tables.flatten().collect().ifEmpty([]),

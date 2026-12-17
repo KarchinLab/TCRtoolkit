@@ -220,6 +220,16 @@ workflow TCRTOOLKIT_BULK {
                 MASTER_SUMMARY_SW(
                     channel.value(nofile),
                     rep_export,
+                    // Run-level tables for the pipeline walkthrough (no VDJ QC or pseudobulk
+                    // gate on the bulk route - those steps report themselves as not run).
+                    channel.value([]), channel.value([]),
+                    channel.empty()
+                        .mix(BULKTCR_ANALYSIS.out.sample_stats, BULKTCR_ANALYSIS.out.v_family,
+                             BULKTCR_ANALYSIS.out.j_family, tcr_tracking)
+                        .collect().ifEmpty([]),
+                    BULKTCR_ANALYSIS.out.shared_cdr3.mix(BULKTCR_ANALYSIS.out.selection_files)
+                        .flatten().collect().ifEmpty([]),
+                    BULKTCR_ANALYSIS.out.repertoire_tables.flatten().collect().ifEmpty([]),
                     rollup_tables,
                     channel.value([]),
                     channel.value([]),

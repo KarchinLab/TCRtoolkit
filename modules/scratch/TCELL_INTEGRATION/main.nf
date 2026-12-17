@@ -63,5 +63,8 @@ process TCELL_INTEGRATION {
       -P top_n_clones_umap=${params.top_n_clones_umap} \
       -P top_n_clone_table=${params.top_n_clone_table} \
       -P report_label="${project_name} TCell Integration"
+
+    # SVG + PNG copies of the saved interactive figures (skipped without kaleido)
+    tcrtk_export_figures.py TCell_Integration_Report/figures/report || true
     """
 }

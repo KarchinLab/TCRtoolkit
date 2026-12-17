@@ -58,6 +58,9 @@ process CONGA {
       -P top_n_clusters=${params.conga_top_n_clusters ?: 20} \
       -P max_edges_to_plot=${params.conga_max_edges_to_plot ?: 5000} \
       -P report_label="${project_name} CoNGA"
+
+    # SVG + PNG copies of the saved interactive figures (skipped without kaleido)
+    tcrtk_export_figures.py CoNGA_Report/figures/report || true
     """
 }
 

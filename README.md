@@ -140,8 +140,57 @@ Each report is published to its own folder under `<outdir>/report/`:
 └── master_summary/
     ├── Master_Summary_Report.html
     ├── Master_Summary_Report/tables/   # TSV of every table in the report
+    ├── Master_Summary_Report/figures/  # every figure, saved (see below)
     └── SC_GEX_Report.html              # VDJ+GEX route only: the GEX section on its own
 ```
+
+### The Master Summary walkthrough
+
+The Master Summary opens with one section per pipeline step, **in the order the steps ran** —
+VDJ QC, TCR–GEX integration, the pseudobulk gate, per-sample repertoire, repertoire metrics,
+sequence clustering, comparison, CoNGA, consensus clustering, TCRi — so reading it in order is
+also the audit trail from raw contigs to the findings. Each section gives:
+
+- **What this step did**, in plain English.
+- **Its headline numbers**, read from that step's own tables.
+- **How to read it**: what the numbers mean, the ranges to expect, and the traps
+  (a clonality that rose only because the sample is small, an innate-like population
+  masquerading as a CoNGA hit, a library-pairing failure that looks like poor matching).
+- **Where to find this step's output**: the report, tables and figures that hold it in full.
+
+The Discovery Brief's sections are split up and placed under the step that produced them, so
+the clonality findings sit with the per-sample step, clonal dynamics with the comparison step,
+and so on. A step that did not run on this route says so, and why, instead of rendering blank.
+
+### Every figure is saved
+
+Every figure a report displays is also written to a `figures/` folder beside that report, in
+the order it appears:
+
+| File | What it is |
+|---|---|
+| `NNN_<title>.html` | The interactive figure on its own, ready to open or embed |
+| `NNN_<title>.json` | The figure's data and layout, for re-plotting or later export |
+| `NNN_<title>.svg` / `.png` | Publication files — vector with editable text, and 300 dpi raster |
+| `index.tsv` | Every figure in report order, with its title and files |
+
+Static plots (ggplot, ComplexHeatmap, matplotlib) always get their SVG and PNG. For the
+interactive figures the SVG/PNG step needs the `kaleido` exporter in the container: it is in
+`env.yml`, so the main container has it, and a container without it simply skips that step
+and leaves the `.html` and `.json` behind. Those convert at any time, on any machine with
+`plotly` and `kaleido` installed:
+
+```bash
+bin/tcrtk_export_figures.py <outdir>/report/template_qc/figures
+```
+
+Inside a report, the camera button on any figure downloads it as an SVG.
+
+All figures share one publication style — a colour-blind-checked categorical palette, a single
+sequential ramp for magnitudes, Arial, thin axis lines with outside ticks and a light grid —
+set centrally in `bin/tcrtk_figures.R` (R reports) and `notebooks/_report_theme.qmd` (Python
+reports). It fills in only what a figure does not set for itself, so a figure keeps its own
+deliberate choices.
 
  
 ### Conditional Report Sections

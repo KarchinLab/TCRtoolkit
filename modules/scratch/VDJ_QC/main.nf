@@ -71,5 +71,8 @@ process VDJ_QC {
           -P sample_match_min_overlap=${params.sample_match_min_overlap} \
           -P sample_match_min_ratio=${params.sample_match_min_ratio} \
           -P report_label="${project_name} VDJ QC"
+
+        # SVG + PNG copies of the saved interactive figures (skipped without kaleido)
+        tcrtk_export_figures.py VDJ_QC/figures/report || true
         """
 }
