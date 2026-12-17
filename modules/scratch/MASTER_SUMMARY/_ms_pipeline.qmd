@@ -34,6 +34,10 @@ step's output, so reading them in order is also the audit trail from raw contigs
 findings. Every section states what the step did, its headline numbers, how to interpret
 them, and where the full output lives.
 
+Each step also carries the matching section of the **Discovery Brief**. Those figures are
+rendered by the report notebooks, so their saved copies sit with the Brief in
+`report/template_discovery_brief/figures/` rather than with this report's own.
+
 ```{r}
 #| label: pipeline-route
 #| output: asis

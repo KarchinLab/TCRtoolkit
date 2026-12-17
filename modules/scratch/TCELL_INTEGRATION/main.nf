@@ -31,6 +31,9 @@ process TCELL_INTEGRATION {
     """
     mkdir -p TCell_Integration_Report
 
+    # R's etc/Renviron rewrites PATH at startup, so the report cannot find this on its own.
+    export TCRTK_FIGURES_R="\$(command -v tcrtk_figures.R || true)"
+
     quarto render ${qmd} \
       -P contigs_file=${contigs_after_qc} \
       -P seurat_rds=${annotated_object} \

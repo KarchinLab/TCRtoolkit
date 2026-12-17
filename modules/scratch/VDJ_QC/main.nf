@@ -39,6 +39,8 @@ process VDJ_QC {
         export QUARTO_PRINT_STACK=true
         export HOME="\$PWD"
 
+        # R's etc/Renviron rewrites PATH at startup, so the report cannot find this on its own.
+        export TCRTK_FIGURES_R="\$(command -v tcrtk_figures.R || true)"
         stage_vdj_files.py \
           --sample-sheet "${sample_sheet}" \
           --contigs-dir staged_vdj/contigs_input \

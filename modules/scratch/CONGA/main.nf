@@ -29,6 +29,9 @@ process CONGA {
     """
     mkdir -p CoNGA_Report
 
+    # R's etc/Renviron rewrites PATH at startup, so the report cannot find this on its own.
+    export TCRTK_FIGURES_R="\$(command -v tcrtk_figures.R || true)"
+
     /opt/quarto/bin/quarto render ${qmd} \
       -P seurat_rds="${seurat_rds}" \
       -P tcr_export_cells_file="${export_cells}" \

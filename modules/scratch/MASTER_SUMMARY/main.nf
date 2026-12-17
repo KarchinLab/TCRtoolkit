@@ -94,6 +94,8 @@ process MASTER_SUMMARY {
         ':::' > _brief_intro.md
     fi
 
+    # R's etc/Renviron rewrites PATH at startup, so the report cannot find this on its own.
+    export TCRTK_FIGURES_R="\$(command -v tcrtk_figures.R || true)"
     common=(
       -P project_name="${project_name}"
       -P modality="${(params.mode ?: 'bulk').toLowerCase()}"

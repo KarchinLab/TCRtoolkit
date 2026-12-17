@@ -75,7 +75,8 @@ _RT_INDEX = _os.path.join(RT_FIG_DIR, "index.tsv")
 
 
 def _rt_slug(text, default="figure"):
-    t = _re.sub(r"<[^>]+>", " ", str(text or ""))
+    # Only the first line: a "<br>subtitle" would otherwise run into the file name.
+    t = _re.sub(r"<[^>]+>", " ", _re.sub(r"<br.*$", "", str(text or ""), flags=_re.S))
     t = _re.sub(r"[^A-Za-z0-9]+", "_", t).strip("_").lower()
     return (t[:60].rstrip("_")) or default
 
@@ -85,7 +86,8 @@ def _rt_index(n, title, files, kind):
     with open(_RT_INDEX, "a") as f:
         if new:
             f.write("figure\ttitle\tkind\tfiles\n")
-        clean = _re.sub(r"\s+", " ", _re.sub(r"<[^>]+>", " ", str(title or ""))).strip()
+        clean = _re.sub(r"<br[^>]*>", " \u2014 ", str(title or ""))
+        clean = _re.sub(r"\s+", " ", _re.sub(r"<[^>]+>", " ", clean)).strip()
         f.write(f"{n}\t{clean}\t{kind}\t{','.join(files)}\n")
 
 

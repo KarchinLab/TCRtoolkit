@@ -30,6 +30,9 @@ process CONSENSUS_CLUSTERING {
     """
     mkdir -p Clonotype_Clustering_Consensus_Report
 
+    # R's etc/Renviron rewrites PATH at startup, so the report cannot find this on its own.
+    export TCRTK_FIGURES_R="\$(command -v tcrtk_figures.R || true)"
+
     quarto render ${qmd} \\
       -P seurat_rds=${seurat_rds} \\
       -P export_cells_file=${export_cells} \\

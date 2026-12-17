@@ -213,11 +213,17 @@ dir.create(file.path(params$outdir, params$figures_dir), recursive = TRUE, showW
 # Every figure shown is also saved, in report order, to <figures>/report/: interactive ones as
 # .html + .json (SVG/PNG where the kaleido exporter exists), static ones as PNG + SVG. The
 # same step applies the shared publication style. See bin/tcrtk_figures.R.
+# The path comes from the environment, not from Sys.which(): R's own etc/Renviron rewrites
+# PATH at startup, so the bin directory Nextflow adds is not on R's PATH by the time a chunk
+# runs. The task script resolves it and exports TCRTK_FIGURES_R.
 local({
-  src <- Sys.which("tcrtk_figures.R")
-  if (nzchar(src)) {
+  src <- Sys.getenv("TCRTK_FIGURES_R")
+  if (!nzchar(src)) src <- Sys.which("tcrtk_figures.R")
+  if (nzchar(src) && file.exists(src)) {
     source(src, local = globalenv())
     tcrtk_figures_init(file.path(params$outdir, params$figures_dir, "report"))
+  } else {
+    message("tcrtk_figures.R not found: figures are shown but not saved to figures/report/")
   }
 })
 

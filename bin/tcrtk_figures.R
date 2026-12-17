@@ -67,7 +67,10 @@ tcrtk_apply_theme <- function(b) {
 }
 
 .tcrtk_slug <- function(x, default = "figure") {
-  x <- gsub("<[^>]+>", " ", paste(x, collapse = " "))
+  # Only the first line: these titles carry a "<br><span>subtitle</span>" that would
+  # otherwise run into the file name.
+  x <- sub("<br.*$", "", paste(x, collapse = " "))
+  x <- gsub("<[^>]+>", " ", x)
   x <- tolower(gsub("^_+|_+$", "", gsub("[^A-Za-z0-9]+", "_", x)))
   x <- substr(x, 1, 60)
   if (!nzchar(x)) default else sub("_+$", "", x)
@@ -75,7 +78,8 @@ tcrtk_apply_theme <- function(b) {
 
 .tcrtk_index <- function(n, title, files, kind) {
   f <- file.path(.tcrtk$dir, "index.tsv")
-  title <- trimws(gsub("\\s+", " ", gsub("<[^>]+>", " ", paste(title, collapse = " "))))
+  title <- paste(title, collapse = " ")
+  title <- trimws(gsub("\\s+", " ", gsub("<[^>]+>", " ", gsub("<br[^>]*>", " \u2014 ", title))))
   line <- paste(n, title, kind, paste(basename(files), collapse = ","), sep = "\t")
   if (!file.exists(f)) line <- c("figure\ttitle\tkind\tfiles", line)
   cat(line, file = f, sep = "\n", append = TRUE)

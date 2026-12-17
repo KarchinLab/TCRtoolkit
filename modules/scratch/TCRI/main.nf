@@ -32,6 +32,9 @@ process TCRI {
     export QUARTO_PRINT_STACK=true
     export HOME="\$PWD"
 
+    # R's etc/Renviron rewrites PATH at startup, so the report cannot find this on its own.
+    export TCRTK_FIGURES_R="\$(command -v tcrtk_figures.R || true)"
+
     # :- default is required: Nextflow runs task scripts under `set -u`, and
     # LD_LIBRARY_PATH is unset in this image, so a bare \$LD_LIBRARY_PATH aborts the
     # task with "unbound variable" before anything runs.
