@@ -173,6 +173,7 @@ the order it appears:
 | `NNN_<title>.json` | The figure's data and layout, for re-plotting or later export |
 | `NNN_<title>.svg` / `.png` | Publication files — vector with editable text, and 300 dpi raster |
 | `index.tsv` | Every figure in report order, with its title and files |
+| `_environment.txt` | What this container could do — the package versions behind any missing SVG or static figure |
 
 Static plots (ggplot, ComplexHeatmap, matplotlib) always get their SVG and PNG. For the
 interactive figures the SVG/PNG step needs the `kaleido` exporter in the container: it is in

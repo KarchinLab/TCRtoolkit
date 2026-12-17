@@ -181,10 +181,23 @@ tcrtk_figures_init <- function(dir) {
   if (!ok) return(invisible(FALSE))
   .tcrtk$dir <- normalizePath(dir, mustWork = FALSE)
   .tcrtk$gg_interactive <- .tcrtk_ggplotly_works()
-  message(if (.tcrtk$gg_interactive)
-            "[figures] ggplotly() works here: single-panel ggplots are drawn interactively"
-          else
-            "[figures] ggplotly() unavailable (plotly < 4.11 with ggplot2 4.x): ggplots stay static")
+  # Written to a file, not message()d: these reports render with message: false, so a
+  # message from a setup chunk is swallowed and never reaches the task log. This is the
+  # file to read when asking why a figure is static, or has no SVG.
+  tryCatch(writeLines(c(
+    paste("R                 ", R.version.string),
+    paste("ggplot2           ", as.character(utils::packageVersion("ggplot2"))),
+    paste("plotly (R)        ", as.character(utils::packageVersion("plotly"))),
+    paste("svglite           ", if (requireNamespace("svglite", quietly = TRUE))
+                                  as.character(utils::packageVersion("svglite")) else "not installed"),
+    paste("interactive ggplot", if (.tcrtk$gg_interactive) "yes" else
+          "NO - ggplotly() fails here (needs R plotly >= 4.11 with ggplot2 4.x); ggplots stay static"),
+    "",
+    "Interactive figures are saved as .html + .json. SVG/PNG for them needs Python",
+    "plotly + kaleido in this container; without it, convert the .json later with",
+    "  tcrtk_export_figures.py <this directory>",
+    "Static plots (ggplot, ComplexHeatmap) are always saved as PNG + SVG."),
+    file.path(.tcrtk$dir, "_environment.txt")), error = function(e) NULL)
 
   if (requireNamespace("knitr", quietly = TRUE)) {
     kn <- asNamespace("knitr")

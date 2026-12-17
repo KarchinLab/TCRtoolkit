@@ -75,6 +75,29 @@ _RT_KALEIDO = _ilu.find_spec("kaleido") is not None
 _RT_INDEX = _os.path.join(RT_FIG_DIR, "index.tsv")
 
 
+def _rt_env_note():
+    """What this container could and could not do, written beside the figures. Reports render
+    with warnings off, so a printed note would not survive; this file is the place to look
+    when a figure has no SVG."""
+    try:
+        import plotly as _pl
+        lines = [f"python plotly   {_pl.__version__}",
+                 f"kaleido         {'yes' if _RT_KALEIDO else 'NO - interactive figures keep only .html + .json'}",
+                 f"matplotlib      {_mpl.__version__}",
+                 "",
+                 "Interactive figures are saved as .html + .json; .svg + .png need kaleido.",
+                 "Without it, convert them later on any machine that has plotly and kaleido:",
+                 "  tcrtk_export_figures.py <this directory>",
+                 "Static plots (matplotlib) are always saved as PNG + SVG."]
+        with open(_os.path.join(RT_FIG_DIR, "_environment.txt"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+    except Exception:
+        pass
+
+
+_rt_env_note()
+
+
 def _rt_slug(text, default="figure"):
     # Only the first line: a "<br>subtitle" would otherwise run into the file name.
     t = _re.sub(r"<[^>]+>", " ", _re.sub(r"<br.*$", "", str(text or ""), flags=_re.S))
