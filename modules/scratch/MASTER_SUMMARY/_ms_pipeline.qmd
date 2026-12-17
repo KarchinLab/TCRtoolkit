@@ -316,10 +316,14 @@ identical, so each method proposes groups of receptors that may share a specific
 if (!have(giana_roll) && !have(gliph_roll) && !have(tdist_roll)) {
   step_skipped("No sequence-clustering roll-ups were staged (clustering off, or no patient had enough clonotypes).")
 } else {
+  # Every method's roll-up names this row "<...>clusters detected<...>" ("Motif clusters
+  # detected" for GLIPH2, "Clusters detected (radius N)" for TCRdist3).
   statstrip(list(
-    list(value = roll_val(giana_roll, "cluster") %||% NA, label = "GIANA clusters"),
-    list(value = roll_val(gliph_roll, "cluster|motif") %||% NA, label = "GLIPH2 groups"),
-    list(value = roll_val(tdist_roll, "cluster") %||% NA, label = "TCRdist3 clusters",
+    list(value = fmt_n(roll_val(giana_roll, "clusters detected")), label = "GIANA clusters",
+         sub = paste(roll_val(giana_roll, "clonotypes clustered") %||% "?", "clonotypes")),
+    list(value = fmt_n(roll_val(gliph_roll, "clusters detected")), label = "GLIPH2 motif groups",
+         sub = paste(roll_val(gliph_roll, "unique cdr3b") %||% "?", "CDR3\u03b2")),
+    list(value = fmt_n(roll_val(tdist_roll, "clusters detected")), label = "TCRdist3 clusters",
          sub = sprintf("radius %s", as_str1(params$tcrdist_radius)))))
 }
 ```
@@ -402,10 +406,14 @@ transcriptome together. It builds a graph of cells by gene expression and anothe
 similarity, and finds cells whose neighbours in one graph are also neighbours in the other.\n\n")
   cat(statstrip_html(list(
     list(value = fmt_n(roll_val(conga_roll, "cells in seurat")), label = "Cells examined"),
-    list(value = fmt_n(roll_val(conga_roll, "hit|significant")), label = "CoNGA hits",
-         sub = "receptor and expression agree"),
+    list(value = fmt_n(roll_val(conga_roll, "cells with conga score")),
+         label = "Cells with a CoNGA score"),
+    list(value = fmt_n(roll_val(conga_roll, "unique conga gex clusters")),
+         label = "Expression clusters"),
+    list(value = fmt_n(roll_val(conga_roll, "unique conga tcr clusters")),
+         label = "Receptor clusters"),
     list(value = if (have(conga_clusters)) fmt_n(nrow(conga_clusters)) else NA,
-         label = "Hit clusters"))))
+         label = "Hit clusters", sub = "the two agree"))))
   cat("
 **How to read it.** A CoNGA hit is a cell whose receptor similarity and transcriptional state
 agree, which is what an antigen-driven clonal response looks like: cells sharing a receptor
@@ -445,9 +453,12 @@ if (!have(cons_clusters) && !have(cons_roll)) {
   ncol_ <- intersect(c("n_cells", "cells", "n"), names(cons_clusters %||% data.frame()))
   biggest <- if (have(cons_clusters) && length(ncol_)) max(as.numeric(cons_clusters[[ncol_[1]]]), na.rm = TRUE) else NA
   statstrip(list(
-    list(value = fmt_n(nclu), label = "Consensus clusters"),
-    list(value = fmt_n(biggest), label = "Largest cluster", sub = if (is_bulk) "clonotype rows" else "cells"),
-    list(value = roll_val(cons_roll, "method") %||% NA, label = "Methods combined")))
+    list(value = fmt_n(nclu %||% roll_val(cons_roll, "unique consensus clusters")),
+         label = "Consensus clusters"),
+    list(value = fmt_n(biggest), label = "Largest cluster",
+         sub = if (is_bulk) "clonotype rows" else "cells"),
+    list(value = fmt_n(roll_val(cons_roll, "cells with >=2 methods")),
+         label = "Cells in an agreed cluster", sub = "two or more methods agree")))
 }
 ```
 
@@ -506,8 +517,9 @@ if (have(tcri_roll)) {
 **What this step did.** Scored each cell for an immunogenic, tumour-reactive transcriptional
 programme, and summarised the score per clone.\n\n")
   cat(statstrip_html(list(
-    list(value = fmt_n(roll_val(tcri_roll, "cells")), label = "Cells scored"),
-    list(value = fmt_n(roll_val(tcri_roll, "clone")), label = "Clones scored"),
+    list(value = fmt_n(roll_val(tcri_roll, "cells with tcri score")), label = "Cells scored",
+         sub = roll_val(tcri_roll, "fraction with tcri score")),
+    list(value = fmt_n(roll_val(tcri_roll, "unique clones")), label = "Clones scored"),
     list(value = if (have(tcri_scores)) fmt_n(nrow(tcri_scores)) else NA,
          label = "High-scoring clones", sub = "top of the distribution"))))
   cat("
