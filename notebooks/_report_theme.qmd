@@ -33,8 +33,9 @@ _pio.templates["tcrtoolkit"] = _go.layout.Template(
                     title=dict(font=dict(size=12))),
         hoverlabel=dict(bgcolor="white", bordercolor="#bdbdbd",
                         font=dict(family=_RT_FONT, size=12, color=_RT_INK), align="left"),
-        colorscale=dict(sequential=[[0, "#f4f8fd"], [0.25, "#cde2fb"], [0.5, "#86b6ef"],
-                                    [0.75, "#3987e5"], [1, "#0d366b"]],
+        # One hue, light to dark; the light end still reads against the page (>= 2:1).
+        colorscale=dict(sequential=[[0, "#86b6ef"], [0.25, "#5a97e6"], [0.5, "#2f74cd"],
+                                    [0.75, "#17539c"], [1, "#0b2f5e"]],
                         diverging=[[0, "#c2410c"], [0.5, "#f2f2f2"], [1, "#1d4ed8"]]),
     ),
     data=dict(bar=[_go.Bar(marker=dict(line=dict(width=0)))]),
