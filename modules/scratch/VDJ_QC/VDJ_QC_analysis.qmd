@@ -387,6 +387,114 @@ ggplotly_clean <- function(p, tooltip = c("x", "y")) {
     )
 }
 
+# ---- Figures that stay legible at 100+ samples ---------------------------------------
+# Per-sample figures put one sample per row and grow in height with the sample count, so
+# labels are never squeezed or overprinted. Colours come from a colour-blind-checked
+# reference palette; frequencies use one sequential blue ramp.
+VDJ_INK   <- "#0b0b0b"
+VDJ_INK2  <- "#52514e"
+VDJ_GRID  <- "#e6e5e0"
+VDJ_MUTED <- "#c9c8c1"
+VDJ_FONT  <- "Arial, Helvetica, sans-serif"
+VDJ_CAT   <- c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948")
+PAIR_COLS <- c("Alpha+Beta" = "#2a78d6", "Beta_only" = "#eb6834", "Alpha_only" = "#1baf7a",
+               "Gamma+Delta" = "#6250d6", "Gamma_only" = "#e87ba4", "Delta_only" = "#eda100",
+               "Other" = "#9b9a95")
+CHAIN_COLS <- c(TRB = "#2a78d6", TRA = "#eb6834", TRG = "#1baf7a", TRD = "#6250d6", Other = "#9b9a95")
+SEQ_BLUE  <- c("#cde2fb", "#86b6ef", "#3987e5", "#1c5cab", "#0d366b")
+
+px_for_samples <- function(n, per = 16, extra = 230, min = 460) max(min, round(n * per + extra))
+in_for_samples <- function(n, per = 0.13, extra = 1.8, min = 4.5) max(min, n * per + extra)
+pt_for_samples <- function(n) if (n > 150) 5 else if (n > 80) 6 else if (n > 40) 7.5 else 9
+natural_order  <- function(x) stringr::str_sort(unique(as.character(x)), numeric = TRUE)
+hex_alpha      <- function(hex, a) {
+  v <- grDevices::col2rgb(hex)
+  sprintf("rgba(%d,%d,%d,%.2f)", v[1], v[2], v[3], a)
+}
+
+# Shared look for the interactive figures; the camera icon exports SVG for papers.
+# Paper-y for a legend / dropdown row sitting `px` above the plot area (top-axis figures).
+top_y <- function(H, px = 80, t = 165, b = 20) 1 + px / (H - t - b)
+
+vdj_ply <- function(p, title, filename, subtitle = NULL, height = NULL, width = NULL, ...) {
+  # the widget size must be set on the widget itself, or Quarto crops it to ~450 px
+  if (!is.null(height)) p$height <- height
+  if (!is.null(width))  p$width  <- width
+  # knitr otherwise resizes the widget box ~3% smaller than the plot, clipping its bottom
+  p$sizingPolicy$knitr$figure <- FALSE
+  p$sizingPolicy$browser$fill <- FALSE
+  ttl <- paste0("<b>", title, "</b>")
+  if (!is.null(subtitle)) {
+    ttl <- paste0(ttl, "<br><span style='font-size:12px;color:", VDJ_INK2, "'>", subtitle, "</span>")
+  }
+  p %>%
+    plotly::layout(
+      title = list(text = ttl, x = 0, xanchor = "left", xref = "paper",
+                   y = 1, yref = "container", yanchor = "top", pad = list(t = 14),
+                   font = list(size = 16)),
+      font = list(family = VDJ_FONT, size = 12, color = VDJ_INK),
+      paper_bgcolor = "white", plot_bgcolor = "white", height = height, width = width,
+      hoverlabel = list(font = list(family = VDJ_FONT, size = 12), align = "left"),
+      ...
+    ) %>%
+    plotly::config(displaylogo = FALSE,
+                   toImageButtonOptions = list(format = "svg", filename = filename))
+}
+
+# Dropdown that re-sorts the sample axis. `orders` is a named list of sample vectors,
+# first entry = the order the figure opens with.
+sort_menu <- function(orders, axis = "yaxis", x = 1, y = 1) {
+  list(list(
+    type = "dropdown", direction = "down", x = x, y = y, xanchor = "right", yanchor = "bottom",
+    showactive = TRUE, bgcolor = "white", bordercolor = VDJ_MUTED, font = list(size = 11),
+    buttons = unname(lapply(names(orders), function(nm) {
+      a <- list(); a[[paste0(axis, ".categoryarray")]] <- orders[[nm]]
+      list(method = "relayout", args = list(a), label = nm)
+    }))
+  ))
+}
+
+# Sample axis: one row per sample, first sample at the top.
+sample_axis <- function(order, n) {
+  list(title = "", type = "category", categoryorder = "array", categoryarray = order,
+       tickmode = "linear", dtick = 1,
+       autorange = FALSE, range = c(n - 0.5, -0.5), tickfont = list(size = if (n > 150) 8 else 10),
+       automargin = TRUE, ticks = "", showgrid = FALSE, fixedrange = TRUE)
+}
+
+# Static (publication) theme for the saved files.
+theme_vdj_static <- function(n = 20, base = 11) {
+  theme_classic(base_size = base) +
+    theme(
+      axis.text.y = element_text(size = pt_for_samples(n), colour = VDJ_INK),
+      axis.text.x = element_text(size = base - 1, colour = VDJ_INK),
+      axis.title = element_text(face = "bold", size = base),
+      plot.title = element_text(face = "bold", size = base + 2),
+      plot.subtitle = element_text(colour = VDJ_INK2, size = base - 1),
+      panel.grid.major.x = element_line(colour = VDJ_GRID, linewidth = 0.3),
+      axis.line = element_line(colour = VDJ_INK, linewidth = 0.3),
+      legend.position = "top", legend.justification = "left",
+      legend.title = element_text(face = "bold", size = base - 1),
+      legend.text = element_text(size = base - 1),
+      plot.title.position = "plot",
+      plot.margin = margin(6, 16, 6, 6)
+    )
+}
+
+save_heatmap_safe <- function(ht, filename, width, height, dpi = params$figure_dpi) {
+  if (!isTRUE(params$save_figures)) return(invisible(NULL))
+  f <- file.path(params$outdir, params$figures_dir, filename)
+  if (tolower(tools::file_ext(f)) == "pdf") {
+    grDevices::pdf(f, width = width, height = height)
+  } else {
+    grDevices::png(f, width = width, height = height, units = "in", res = dpi)
+  }
+  on.exit(grDevices::dev.off(), add = TRUE)
+  ComplexHeatmap::draw(ht, merge_legend = TRUE, heatmap_legend_side = "right",
+                       padding = grid::unit(c(4, 4, 4, 4), "mm"))
+  invisible(f)
+}
+
 ```
 
 #read input
@@ -1234,60 +1342,151 @@ These plots summarize how strongly QC filtering affected each sample and whether
 
 ```{r}
 #| label: before-after-figures
-p_before_counts <- qc_retention %>%
-  ggplot(aes(x = reorder(sample, contigs_before), y = contigs_before)) +
-  geom_col(fill = "grey50") +
-  coord_flip() +
-  scale_y_continuous(labels = comma) +
-  labs(title = "Contigs Before QC", x = NULL, y = "Contigs") +
-  theme_scratch_pub(params$base_size)
+# One row per sample (height grows with the cohort) so every name stays readable.
+# Left: contigs before QC (grey) with the contigs kept overlaid (blue).
+# Right: percentage kept, with the cohort median. The dropdown re-sorts the samples.
+ret <- qc_retention %>%
+  mutate(sample = as.character(sample),
+         retained_pct = ifelse(is.na(retained_pct), 0, retained_pct))
+n_ret <- nrow(ret)
 
-p_after_counts <- qc_retention %>%
-  ggplot(aes(x = reorder(sample, contigs_before), y = contigs_after)) +
-  geom_col(fill = "steelblue") +
-  coord_flip() +
-  scale_y_continuous(labels = comma) +
-  labs(title = "Contigs After QC", x = NULL, y = "Contigs") +
-  theme_scratch_pub(params$base_size)
+if (n_ret > 0) {
+  ord_ret <- list(
+    "Sort: most contigs first"   = ret %>% arrange(desc(contigs_before)) %>% pull(sample),
+    "Sort: lowest retention first" = ret %>% arrange(retained_pct) %>% pull(sample),
+    "Sort: by sample name"       = natural_order(ret$sample)
+  )
+  med_ret <- median(ret$retained_pct, na.rm = TRUE)
+  hov_ret <- sprintf("<b>%s</b><br>Before QC: %s contigs<br>After QC: %s contigs<br>Retained: %.1f%%",
+                     ret$sample, comma(ret$contigs_before), comma(ret$contigs_after), ret$retained_pct)
 
-p_retained <- qc_retention %>%
-  ggplot(aes(x = reorder(sample, retained_prop), y = retained_pct)) +
-  geom_col(fill = "darkgreen") +
-  coord_flip() +
-  geom_text(aes(label = sprintf("%.1f%%", retained_pct)), hjust = 1.05, size = 3, color = "white") +
-  scale_y_continuous(limits = c(0, 100)) +
-  labs(title = "Retention After QC", x = NULL, y = "Retained (%)") +
-  theme_scratch_pub(params$base_size)
+  p_cnt <- plot_ly(ret, y = ~sample) %>%
+    add_bars(x = ~contigs_before, name = "Before QC", orientation = "h",
+             marker = list(color = VDJ_MUTED), text = hov_ret, hoverinfo = "text",
+             textposition = "none") %>%
+    add_bars(x = ~contigs_after, name = "After QC", orientation = "h",
+             marker = list(color = "#2a78d6"), text = hov_ret, hoverinfo = "text",
+             textposition = "none")
+  p_pct <- plot_ly(ret, y = ~sample) %>%
+    add_segments(x = 0, xend = ~retained_pct, yend = ~sample, showlegend = FALSE,
+                 line = list(color = VDJ_MUTED, width = 1.5), hoverinfo = "skip") %>%
+    add_markers(x = ~retained_pct, name = "Retained (%)", showlegend = FALSE,
+                marker = list(color = "#2a78d6", size = 8, line = list(color = "white", width = 1)),
+                text = hov_ret, hoverinfo = "text")
 
-patch_before_after <- p_before_counts + p_after_counts + p_retained + plot_layout(ncol = 3)
-patch_before_after
-save_plot_safe(patch_before_after, glue("qc_before_after_retention.{params$figure_format}"), width = 16, height = 5)
+  H_ret <- px_for_samples(n_ret)
+  fig_ret <- subplot(p_cnt, p_pct, shareY = TRUE, widths = c(0.6, 0.4), titleX = TRUE,
+                     margin = 0.015) %>%
+    vdj_ply("Contig retention through VDJ QC", "vdj_qc_contig_retention",
+            subtitle = sprintf("%d samples · median retention %.1f%%", n_ret, med_ret),
+            height = H_ret, barmode = "overlay", bargap = 0.2,
+            yaxis = sample_axis(ord_ret[[1]], n_ret),
+            xaxis = list(title = "<b>Contigs</b>", side = "top", tickformat = ",d",
+                         gridcolor = VDJ_GRID, zeroline = FALSE, fixedrange = TRUE),
+            xaxis2 = list(title = "<b>Retained after QC (%)</b>", side = "top", range = c(0, 104),
+                          gridcolor = VDJ_GRID, zeroline = FALSE, fixedrange = TRUE),
+            shapes = list(list(type = "line", xref = "x2", yref = "paper", x0 = med_ret,
+                               x1 = med_ret, y0 = 0, y1 = 1,
+                               line = list(color = VDJ_INK2, width = 1, dash = "dot"))),
+            legend = list(orientation = "h", x = 0, xanchor = "left", y = top_y(H_ret), yanchor = "bottom",
+                          traceorder = "normal"),
+            updatemenus = sort_menu(ord_ret, y = top_y(H_ret, px = 112)),
+            margin = list(t = 165, r = 20, b = 20))
+  # Static version for the figures folder (and the Master Summary)
+  sret <- ret %>% mutate(sample = factor(sample, levels = rev(ord_ret[[1]])))
+  g_cnt <- ggplot(sret, aes(y = sample)) +
+    geom_col(aes(x = contigs_before, fill = "Before QC"), width = 0.75) +
+    geom_col(aes(x = contigs_after, fill = "After QC"), width = 0.75) +
+    scale_fill_manual(values = c("Before QC" = VDJ_MUTED, "After QC" = "#2a78d6"),
+                      breaks = c("Before QC", "After QC"), name = NULL) +
+    scale_x_continuous(labels = comma, expand = expansion(mult = c(0, 0.08)), position = "top") +
+    labs(title = "Contig retention through VDJ QC",
+         subtitle = sprintf("%d samples; median retention %.1f%%", n_ret, med_ret),
+         x = "Contigs", y = NULL) +
+    theme_vdj_static(n_ret)
+  g_pct <- ggplot(sret, aes(y = sample, x = retained_pct)) +
+    geom_segment(aes(x = 0, xend = retained_pct, yend = sample), colour = VDJ_MUTED, linewidth = 0.4) +
+    geom_point(colour = "#2a78d6", size = 1.4) +
+    geom_vline(xintercept = med_ret, linetype = "dotted", colour = VDJ_INK2) +
+    scale_x_continuous(limits = c(0, 100), expand = expansion(mult = c(0, 0.02)), position = "top") +
+    labs(x = "Retained (%)", y = NULL) +
+    theme_vdj_static(n_ret) +
+    theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+  patch_before_after <- (g_cnt + theme(plot.margin = margin(5, 18, 5, 5))) + g_pct +
+    plot_layout(widths = c(3, 2))
+  save_plot_safe(patch_before_after, glue("qc_before_after_retention.{params$figure_format}"),
+                 width = 11, height = in_for_samples(n_ret))
+}
+if (n_ret > 0) fig_ret
 ```
 
 ```{r}
 #| label: pairing-bar-by-sample
-# Chain-pairing status per sample. This module already computes pairing_all and writes
-# pairing_status_all.tsv but never plotted it - and the Master Summary requests exactly
-# this figure by name (vdj_qc_pairing_bar_fig), so that panel was always empty.
+# Chain-pairing status per sample, one row per sample. The Master Summary embeds the
+# saved file by name (vdj_qc_pairing_bar_fig). Opens with the least-paired samples on top,
+# since those are the ones worth a second look.
 if (exists("pairing_all") && !is.null(pairing_all) && nrow(pairing_all) > 0) {
   pairing_bar <- pairing_all %>%
+    mutate(sample = as.character(sample)) %>%
     count(sample, pairing, name = "cells") %>%
     group_by(sample) %>%
-    mutate(frac = cells / sum(cells)) %>%
+    mutate(total = sum(cells), frac = cells / total) %>%
     ungroup()
 
-  p_pairing <- ggplot(pairing_bar, aes(x = sample, y = frac, fill = pairing)) +
-    geom_col() +
-    coord_flip() +
-    scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
-    labs(title = "Chain pairing status by sample",
-         x = NULL, y = "Fraction of cells", fill = "Pairing") +
-    theme_scratch_pub(params$base_size)
+  pair_lv <- c(intersect(names(PAIR_COLS), unique(pairing_bar$pairing)),
+               setdiff(unique(pairing_bar$pairing), names(PAIR_COLS)))
+  pair_cols <- setNames(ifelse(pair_lv %in% names(PAIR_COLS), PAIR_COLS[pair_lv], "#9b9a95"), pair_lv)
+  paired_lab <- if ("Alpha+Beta" %in% pair_lv) "Alpha+Beta" else pair_lv[1]
 
-  print(p_pairing)
+  pair_samp <- pairing_bar %>%
+    group_by(sample) %>%
+    summarise(total = first(total), paired = sum(frac[pairing == paired_lab]), .groups = "drop")
+  n_pair <- nrow(pair_samp)
+  ord_pair <- list(
+    "Sort: least paired first" = pair_samp %>% arrange(paired) %>% pull(sample),
+    "Sort: most cells first"   = pair_samp %>% arrange(desc(total)) %>% pull(sample),
+    "Sort: by sample name"     = natural_order(pair_samp$sample)
+  )
+
+  H_pair <- px_for_samples(n_pair)
+  fig_pairing <- plot_ly()
+  for (lv in pair_lv) {
+    d <- pairing_bar %>% filter(pairing == lv)
+    fig_pairing <- fig_pairing %>%
+      add_bars(data = d, x = ~frac, y = ~sample, orientation = "h", name = lv,
+               marker = list(color = pair_cols[[lv]], line = list(color = "white", width = 0.6)),
+               text = sprintf("<b>%s</b><br>%s: %s of %s cells (%.1f%%)", d$sample, lv,
+                              comma(d$cells), comma(d$total), 100 * d$frac),
+               hoverinfo = "text", textposition = "none")
+  }
+  fig_pairing <- fig_pairing %>%
+    vdj_ply("Chain pairing status by sample", "vdj_qc_chain_pairing",
+            subtitle = sprintf("%d samples · median %s: %.1f%% of cells", n_pair, paired_lab,
+                               100 * median(pair_samp$paired)),
+            height = H_pair, barmode = "stack", bargap = 0.2,
+            yaxis = sample_axis(ord_pair[[1]], n_pair),
+            xaxis = list(title = "<b>Fraction of cells</b>", side = "top", tickformat = ".0%",
+                         range = c(0, 1), gridcolor = VDJ_GRID, zeroline = FALSE, fixedrange = TRUE),
+            legend = list(orientation = "h", x = 0, xanchor = "left", y = top_y(H_pair), yanchor = "bottom",
+                          traceorder = "normal"),
+            updatemenus = sort_menu(ord_pair, y = top_y(H_pair, px = 112)),
+            margin = list(t = 165, r = 20, b = 20))
+  p_pairing <- pairing_bar %>%
+    mutate(sample = factor(sample, levels = rev(ord_pair[[1]])),
+           pairing = factor(pairing, levels = rev(pair_lv))) %>%
+    ggplot(aes(y = sample, x = frac, fill = pairing)) +
+    geom_col(width = 0.8, colour = "white", linewidth = 0.15) +
+    scale_fill_manual(values = pair_cols, breaks = pair_lv, name = NULL) +
+    scale_x_continuous(labels = scales::percent_format(accuracy = 1),
+                       expand = expansion(mult = c(0, 0.01)), position = "top") +
+    labs(title = "Chain pairing status by sample",
+         subtitle = "Samples ordered from least to most paired",
+         x = "Fraction of cells", y = NULL) +
+    theme_vdj_static(n_pair)
   save_plot_safe(p_pairing, glue("pairing_bar_by_sample.{params$figure_format}"),
-                 width = 12, height = 7)
+                 width = 9, height = in_for_samples(n_pair))
 }
+if (exists("fig_pairing")) fig_pairing
 ```
 
 ```{r}
@@ -1835,179 +2034,190 @@ fig_cdr3
 
 ```{r}
 #| label: cdr3-boxplot-display
-plotly::plot_ly(
-  data = cdr3_len_all,
-  x = ~sample,
-  y = ~len,
-  color = ~chain_grp,
-  colors = c("TRA" = "#F8766D", "TRB" = "#00BFC4", "TRG" = "#7CAE00", "TRD" = "#C77CFF", "Other" = "#999999"),
-  type = "box",
-  boxpoints = "outliers",
-  hovertemplate = paste(
-    "Sample: %{x}<br>",
-    "CDR3 length: %{y}<br>",
-    "Chain: %{color}<extra></extra>"
-  )
-) %>%
-  plotly::layout(
-    title = list(text = "CDR3 Length by Sample"),
-    xaxis = list(title = ""),
-    yaxis = list(title = "CDR3 amino acid length")
-  )
+# Wide enough for every sample to get its own column: scroll sideways if the cohort is
+# larger than the page. TRA and TRB sit side by side for each sample; hover for the stats.
+cd_box <- cdr3_len_all %>% mutate(sample = as.character(sample))
+cd_ord <- natural_order(cd_box$sample)
+n_cd <- length(cd_ord)
+cd_chains <- intersect(names(CHAIN_COLS), unique(cd_box$chain_grp))
+cd_width <- max(1100, n_cd * 28 + 240)
 
+fig_cdr3_box <- plot_ly()
+for (ch in cd_chains) {
+  d <- cd_box %>% filter(chain_grp == ch)
+  fig_cdr3_box <- fig_cdr3_box %>%
+    add_boxplot(data = d, x = ~sample, y = ~len, name = ch, boxpoints = FALSE,
+                line = list(color = CHAIN_COLS[[ch]], width = 1.2),
+                fillcolor = hex_alpha(CHAIN_COLS[[ch]], 0.35),
+                hoverinfo = "y+name")
+}
+fig_cdr3_box <- fig_cdr3_box %>%
+  vdj_ply("CDR3 length by sample", "vdj_qc_cdr3_length_by_sample",
+          subtitle = paste0(sprintf("%d samples · box = median and interquartile range", n_cd),
+                            if (n_cd > 35) " · scroll sideways to see every sample" else ""),
+          width = cd_width, height = 680, boxmode = "group", boxgap = 0.25, boxgroupgap = 0.08,
+          xaxis = list(title = "", type = "category", categoryorder = "array",
+                       categoryarray = cd_ord, tickangle = -90, tickfont = list(size = 11),
+                       automargin = TRUE, showgrid = FALSE),
+          yaxis = list(title = "<b>CDR3 length (amino acids)</b>", dtick = 2,
+                       gridcolor = VDJ_GRID, zeroline = FALSE),
+          legend = list(orientation = "h", x = 0, xanchor = "left", y = 1.02, yanchor = "bottom"),
+          margin = list(t = 90, l = 70, r = 20))
 
+htmltools::div(
+  style = "overflow-x:auto; overflow-y:hidden; width:100%; border:1px solid #e6e5e0; border-radius:4px;",
+  htmltools::div(style = sprintf("width:%dpx; height:%dpx;", cd_width, 680), fig_cdr3_box)
+)
 ```
 
 
 ### Gene usage
 
 ::: {.callout-note}
-These heatmaps summarize post-QC V and J gene segment usage across samples and can highlight biological enrichment or sample-specific receptor bias.
+Post-QC V and J gene usage, one row per sample. Both panels share the sample order (clustered on the combined V+J profile), so a sample's V and J bias sit on the same row; genes are grouped by locus (TRAV, TRBV, TRAJ, TRBJ). Colour uses a square-root scale so small frequencies remain visible; hover a cell for the exact value. A single dark column across many samples is a shared bias; a dark block in one or two rows is a sample-specific expansion.
 :::
 
 ```{r}
-#| label: v-gene-heatmap
-if (!is.null(v_usage) && nrow(v_usage) > 0) {
-  v_mat <- v_usage %>%
-    select(sample, v_gene, freq) %>%
-    pivot_wider(names_from = sample, values_from = freq, values_fill = 0) %>%
+#| label: vj-gene-heatmap
+# V and J usage in ONE figure with samples as rows, so sample names read horizontally and the
+# figure grows downwards with the cohort. Both panels share the sample order (hierarchical
+# clustering of the combined V+J profile), so a sample's V and J bias line up on one row.
+# Colour is on a square-root scale so the many small frequencies stay distinguishable from 0.
+gene_mat <- function(usage, gene_col) {
+  if (is.null(usage) || nrow(usage) == 0) return(NULL)
+  m <- usage %>%
+    transmute(sample = as.character(sample), gene = as.character(.data[[gene_col]]), freq) %>%
+    group_by(sample, gene) %>% summarise(freq = sum(freq), .groups = "drop") %>%
+    pivot_wider(names_from = gene, values_from = freq, values_fill = 0) %>%
     as.data.frame()
-
-  rownames(v_mat) <- v_mat$v_gene
-  v_mat$v_gene <- NULL
-  v_mat <- as.matrix(v_mat)
-
-  max_v <- max(v_mat, na.rm = TRUE)
-  if (!is.finite(max_v) || max_v <= 0) max_v <- 1
-
-  ht_v <- Heatmap(
-    v_mat,
-    name = "Freq",
-    col = colorRamp2(
-      c(0, max_v / 2, max_v),
-      c("white", "gold", "firebrick")
-    ),
-    cluster_rows = TRUE,
-    cluster_columns = TRUE,
-    row_names_side = "left",
-    row_names_gp = grid::gpar(fontsize = 8),
-    column_names_gp = grid::gpar(fontsize = 7),
-    column_names_rot = 45,
-    column_title = "Top V gene usage across samples",
-    column_title_gp = grid::gpar(fontsize = 12, fontface = "bold"),
-    heatmap_legend_param = list(title = "Frequency")
-  )
-
-  draw(ht_v, padding = grid::unit(c(5, 5, 5, 12), "mm"))
+  rownames(m) <- m$sample
+  m$sample <- NULL
+  as.matrix(m)
+}
+order_genes <- function(m) {
+  # group by locus+segment (TRAV, TRBV, TRAJ, TRBJ ...), cluster within each group
+  grp <- substr(colnames(m), 1, 4)
+  lv <- c(intersect(c("TRAV", "TRBV", "TRGV", "TRDV", "TRAJ", "TRBJ", "TRGJ", "TRDJ"), unique(grp)),
+          setdiff(unique(grp), c("TRAV", "TRBV", "TRGV", "TRDV", "TRAJ", "TRBJ", "TRGJ", "TRDJ")))
+  idx <- unlist(lapply(lv, function(g) {
+    i <- which(grp == g)
+    if (length(i) > 2) i[hclust(dist(t(sqrt(m[, i, drop = FALSE]))), "average")$order] else i
+  }))
+  list(idx = idx, grp = factor(grp[idx], levels = lv))
 }
 
-# #| label: v-gene-heatmap
-# if (!is.null(v_usage) && nrow(v_usage) > 0) {
-#   v_mat <- v_usage %>%
-#     select(sample, v_gene, freq) %>%
-#     pivot_wider(names_from = sample, values_from = freq, values_fill = 0) %>%
-#     as.data.frame()
-# 
-#   rownames(v_mat) <- v_mat$v_gene
-#   v_mat$v_gene <- NULL
-#   v_mat <- as.matrix(v_mat)
-# 
-#   ht_v <- Heatmap(
-#     v_mat,
-#     name = "Freq",
-#     col = colorRamp2(
-#       c(0, max(v_mat, na.rm = TRUE) / 2, max(v_mat, na.rm = TRUE)),
-#       c("white", "gold", "firebrick")
-#     ),
-#     cluster_rows = TRUE,
-#     cluster_columns = TRUE,
-#     row_names_side = "left",
-#     column_title = "Top V gene usage across samples",
-#     heatmap_legend_param = list(title = "Frequency")
-#   )
-# 
-#   draw(ht_v)
-# }
-```
+v_mat <- gene_mat(v_usage, "v_gene")
+j_mat <- gene_mat(j_usage, "j_gene")
+fig_vj <- NULL
 
-```{r}
-#| label: j-gene-heatmap
-if (!is.null(j_usage) && nrow(j_usage) > 0) {
-  j_mat <- j_usage %>%
-    select(sample, j_gene, freq) %>%
-    pivot_wider(names_from = sample, values_from = freq, values_fill = 0) %>%
-    as.data.frame()
+if (!is.null(v_mat) || !is.null(j_mat)) {
+  mats <- Filter(Negate(is.null), list(V = v_mat, J = j_mat))
+  all_s <- Reduce(union, lapply(mats, rownames))
+  mats <- lapply(mats, function(m) {           # same samples in both panels
+    out <- matrix(0, length(all_s), ncol(m), dimnames = list(all_s, colnames(m)))
+    out[rownames(m), ] <- m
+    out
+  })
+  comb <- sqrt(do.call(cbind, mats))
+  s_ord <- if (nrow(comb) > 2) rownames(comb)[hclust(dist(comb), "average")$order] else rownames(comb)
+  n_vj <- length(s_ord)
+  zmax <- sqrt(max(unlist(lapply(mats, max)), 1e-6))
+  tick_f <- c(0, 0.01, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8)
+  tick_f <- tick_f[sqrt(tick_f) <= zmax * 1.001]
+  cscale <- list(list(0, "#fcfcfb"), list(0.12, SEQ_BLUE[1]), list(0.35, SEQ_BLUE[2]),
+                 list(0.6, SEQ_BLUE[3]), list(0.82, SEQ_BLUE[4]), list(1, SEQ_BLUE[5]))
+  seg_name <- c(V = "V genes", J = "J genes")
 
-  rownames(j_mat) <- j_mat$j_gene
-  j_mat$j_gene <- NULL
-  j_mat <- as.matrix(j_mat)
+  panels <- lapply(names(mats), function(k) {
+    m <- mats[[k]][s_ord, , drop = FALSE]
+    go <- order_genes(m)
+    m <- m[, go$idx, drop = FALSE]
+    hov <- matrix(sprintf("<b>%s</b><br>%s: %.1f%% of the sample's %s calls",
+                          rep(rownames(m), ncol(m)), rep(colnames(m), each = nrow(m)),
+                          100 * as.vector(m), k), nrow = nrow(m))
+    p <- plot_ly(x = colnames(m), y = rownames(m), z = sqrt(m), type = "heatmap",
+                 zmin = 0, zmax = zmax, colorscale = cscale, xgap = 1, ygap = 1,
+                 text = hov, hoverinfo = "text", showscale = (k == names(mats)[1]),
+                 colorbar = list(title = list(text = "<b>Frequency</b>", side = "top"),
+                                 tickvals = sqrt(tick_f), ticktext = paste0(100 * tick_f, "%"),
+                                 len = min(1, 500 / px_for_samples(n_vj)), y = 1,
+                                 yanchor = "top", thickness = 14, outlinewidth = 0))
+    # thin separators between loci (e.g. TRAV | TRBV)
+    list(p = p, genes = colnames(m), breaks = which(diff(as.integer(go$grp)) != 0))
+  })
+  widths <- unname(vapply(mats, ncol, numeric(1)))
+  fig_vj <- subplot(lapply(panels, `[[`, "p"), shareY = TRUE, widths = widths / sum(widths),
+                    margin = 0.02)
 
-  max_j <- max(j_mat, na.rm = TRUE)
-  if (!is.finite(max_j) || max_j <= 0) max_j <- 1
+  ax <- list()
+  for (i in seq_along(panels)) {
+    nm <- if (i == 1) "xaxis" else paste0("xaxis", i)
+    ax[[nm]] <- list(title = paste0("<b>", seg_name[names(mats)[i]], "</b>"), side = "top",
+                     tickmode = "array", tickvals = panels[[i]]$genes, ticktext = panels[[i]]$genes,
+                     tickangle = -90, tickfont = list(size = 10), automargin = TRUE,
+                     showgrid = FALSE, fixedrange = TRUE)
+  }
+  shp <- list()
+  for (i in seq_along(panels)) {
+    for (b in panels[[i]]$breaks) {
+      shp[[length(shp) + 1]] <- list(type = "line", xref = if (i == 1) "x" else paste0("x", i),
+                                     yref = "paper", x0 = b - 0.5, x1 = b - 0.5, y0 = 0, y1 = 1,
+                                     line = list(color = VDJ_INK, width = 1.5))
+    }
+  }
+  fig_vj <- do.call(plotly::layout, c(list(fig_vj), ax)) %>%
+    vdj_ply("V and J gene usage by sample", "vdj_qc_vj_gene_usage",
+            subtitle = sprintf("Top %d V and top %d J genes · %d samples, clustered by V+J profile",
+                               ncol(mats$V %||% matrix(nrow = 0, ncol = 0)),
+                               ncol(mats$J %||% matrix(nrow = 0, ncol = 0)), n_vj),
+            height = px_for_samples(n_vj, per = 15, extra = 260),
+            yaxis = sample_axis(s_ord, n_vj), shapes = shp,
+            margin = list(t = 180, r = 20, b = 20))
 
-  ht_j <- Heatmap(
-    j_mat,
-    name = "Freq",
-    col = colorRamp2(
-      c(0, max_j / 2, max_j),
-      c("white", "skyblue", "navy")
-    ),
-    cluster_rows = TRUE,
-    cluster_columns = TRUE,
-    row_names_side = "left",
-    row_names_gp = grid::gpar(fontsize = 8),
-    column_names_gp = grid::gpar(fontsize = 7),
-    column_names_rot = 45,
-    column_title = "Top J gene usage across samples",
-    column_title_gp = grid::gpar(fontsize = 12, fontface = "bold"),
-    heatmap_legend_param = list(title = "Frequency")
+  # Static, publication version: ComplexHeatmap with dendrograms, saved to figures/
+  static_m <- do.call(cbind, lapply(names(mats), function(k) {
+    m <- mats[[k]]; m[, order_genes(m)$idx, drop = FALSE]
+  }))
+  col_grp <- factor(substr(colnames(static_m), 1, 4),
+                    levels = unique(substr(colnames(static_m), 1, 4)))
+  brk <- c(0, 0.01, 0.05, 0.1, 0.2, max(static_m))
+  brk <- sort(unique(pmin(brk, max(static_m))))
+  ht_vj <- Heatmap(
+    static_m, name = "Frequency",
+    col = colorRamp2(brk, colorRampPalette(c("#fcfcfb", SEQ_BLUE))(length(brk))),
+    cluster_rows = nrow(static_m) > 2, cluster_columns = FALSE,
+    column_split = col_grp, column_gap = grid::unit(1.5, "mm"),
+    column_title_gp = grid::gpar(fontsize = 10, fontface = "bold"),
+    row_names_side = "left", row_dend_side = "right",
+    row_names_gp = grid::gpar(fontsize = pt_for_samples(nrow(static_m))),
+    column_names_gp = grid::gpar(fontsize = 8), column_names_rot = 60,
+    border = TRUE, rect_gp = grid::gpar(col = "white", lwd = 0.3),
+    heatmap_legend_param = list(at = brk, labels = paste0(round(100 * brk), "%"),
+                                color_bar = "discrete", title_gp = grid::gpar(fontsize = 10, fontface = "bold"))
   )
-
-  draw(ht_j, padding = grid::unit(c(5, 5, 5, 12), "mm"))
+  save_heatmap_safe(ht_vj, glue("vj_gene_usage_heatmap.{params$figure_format}"),
+                    width = 3 + 0.22 * ncol(static_m),
+                    height = in_for_samples(nrow(static_m), per = 0.12, extra = 2.5))
 }
-
-# #| label: j-gene-heatmap
-# if (!is.null(j_usage) && nrow(j_usage) > 0) {
-#   j_mat <- j_usage %>%
-#     select(sample, j_gene, freq) %>%
-#     pivot_wider(names_from = sample, values_from = freq, values_fill = 0) %>%
-#     as.data.frame()
-# 
-#   rownames(j_mat) <- j_mat$j_gene
-#   j_mat$j_gene <- NULL
-#   j_mat <- as.matrix(j_mat)
-# 
-#   ht_j <- Heatmap(
-#     j_mat,
-#     name = "Freq",
-#     col = colorRamp2(
-#       c(0, max(j_mat, na.rm = TRUE) / 2, max(j_mat, na.rm = TRUE)),
-#       c("white", "skyblue", "navy")
-#     ),
-#     cluster_rows = TRUE,
-#     cluster_columns = TRUE,
-#     row_names_side = "left",
-#     column_title = "Top J gene usage across samples",
-#     heatmap_legend_param = list(title = "Frequency")
-#   )
-# 
-#   draw(ht_j)
-# }
+if (!is.null(fig_vj)) fig_vj
 ```
 
 ### Clonality
 
 ::: {.callout-note}
-Clone rank-abundance summarizes whether the repertoire is broadly distributed or dominated by expanded clonotypes.
+**Clonal space occupancy** shows, for each sample, what share of its cells sit in clones of each size: mostly light bars = a diverse repertoire, dark bars = a few expanded clones dominate. **Rank-abundance** keeps every clonotype (the long flat tail of single-cell clones is the diversity, so nothing is cut); with this many samples a per-sample legend is unreadable, so hover a line to name its sample or use the dropdown to highlight one patient.
 :::
 
 
 ```{r}
 #| label: clone-rank-plot
-#| fig-width: 16
-#| fig-height: !expr max(12, 7 + ceiling(dplyr::n_distinct(pairing_all$sample) / 6) * 0.8)
-
-# 1. Create the plotting table
+# Two complementary views, neither of which needs a 100-entry legend:
+#  1. Clonal space occupancy: per sample, the share of cells in clones of each size.
+#     Readable at any cohort size and directly comparable between samples.
+#  2. Rank-abundance curves: every clonotype of every sample (the long tail of singletons IS
+#     the diversity, so nothing is cut). Hover names the sample; the dropdown highlights one
+#     patient's samples. Flat runs are drawn from their end points (identical curve, far
+#     fewer points).
 clone_rank_tbl_plot <- pairing_all %>%
   filter(!is.na(clone_id), clone_id != "") %>%
   count(sample, clone_id, name = "n_cells") %>%
@@ -2018,115 +2228,158 @@ clone_rank_tbl_plot <- pairing_all %>%
 
 save_table_safe(clone_rank_tbl_plot, "clone_rank_abundance.tsv")
 
-# 2. Build the plot
+fig_occ <- NULL
+fig_rank <- NULL
 if (nrow(clone_rank_tbl_plot) > 0) {
-  n_samples_clone <- dplyr::n_distinct(clone_rank_tbl_plot$sample)
-  legend_rows <- ceiling(n_samples_clone / 6)
-  
-  # Adjusted height calculation for a more compact look
-  plot_height <- max(12, 7 + legend_rows * 0.8)
-
-  p_clone_rank <- ggplot(clone_rank_tbl_plot, aes(x = rank, y = n_cells, color = sample)) +
-    geom_line(linewidth = 0.8, alpha = 0.8) + 
-    geom_point(size = 1.5, alpha = 0.8) +    
-    scale_x_log10() +
-    scale_y_log10() +
-    labs(
-      title = "Clone Rank-Abundance Curve",
-      subtitle = "All detected clonotypes are shown.",
-      x = "Clone rank (log10)",
-      y = "Cells per clone (log10)",
-      color = "Sample"
-    ) +
-    theme_scratch_pub(params$base_size) +
-    theme(
-      # LEGEND POSITION: Change "bottom" to "right" if you want it on the side
-      legend.position = "bottom",
-      legend.direction = "horizontal",
-      legend.box = "horizontal",
-      
-      # AXIS TEXT (Tick labels: 1, 10, 100) - Increased to +4
-      axis.text = element_text(size = params$base_size + 4, color = "black"),
-      
-      # AXIS TITLES (Labels: Clone rank, Cells per clone) - Increased to +6
-      axis.title = element_text(size = params$base_size + 6, face = "bold"),
-      
-      # LEGEND TEXT (Sample IDs) - Increased to +2
-      legend.text = element_text(size = params$base_size + 2),
-      legend.title = element_text(size = params$base_size + 4, face = "bold"),
-      
-      plot.title = element_text(size = params$base_size + 8, face = "bold"),
-      plot.subtitle = element_text(size = params$base_size + 4),
-      
-      # Log scales look better without x-axis rotation
-      axis.text.x = element_text(angle = 0, hjust = 0.5),
-      panel.grid.major = element_line(linewidth = 0.5, color = "grey90")
-    ) +
-    guides(color = guide_legend(nrow = legend_rows, byrow = TRUE))
-
-  print(p_clone_rank)
-  save_plot_safe(
-    p_clone_rank,
-    glue("clone_rank_abundance.{params$figure_format}"),
-    width = 16,
-    height = plot_height
+  # ---- 1. clonal space occupancy ----
+  size_bins <- c("1", "2-5", "6-20", "21-100", ">100")
+  size_cols <- setNames(SEQ_BLUE, size_bins)
+  occ <- clone_rank_tbl_plot %>%
+    mutate(sample = as.character(sample),
+           bin = cut(n_cells, c(0, 1, 5, 20, 100, Inf), labels = size_bins)) %>%
+    group_by(sample, bin) %>%
+    summarise(cells = sum(n_cells), clones = n(), .groups = "drop") %>%
+    group_by(sample) %>%
+    mutate(total = sum(cells), frac = cells / total) %>%
+    ungroup()
+  save_table_safe(occ, "clonal_space_occupancy.tsv")
+  occ_samp <- occ %>%
+    group_by(sample) %>%
+    summarise(total = first(total), expanded = sum(frac[bin != size_bins[1]]), .groups = "drop")
+  n_occ <- nrow(occ_samp)
+  ord_occ <- list(
+    "Sort: most expanded first" = occ_samp %>% arrange(desc(expanded)) %>% pull(sample),
+    "Sort: most cells first"    = occ_samp %>% arrange(desc(total)) %>% pull(sample),
+    "Sort: by sample name"      = natural_order(occ_samp$sample)
   )
-} else {
-  cat("No clonotypes were available to build the clone rank-abundance curve.")
-}
+  H_occ <- px_for_samples(n_occ)
+  fig_occ <- plot_ly()
+  for (b in size_bins) {
+    d <- occ %>% filter(bin == b)
+    if (nrow(d) == 0) next
+    fig_occ <- fig_occ %>%
+      add_bars(data = d, x = ~frac, y = ~sample, orientation = "h", name = b,
+               marker = list(color = size_cols[[b]], line = list(color = "white", width = 0.6)),
+               text = sprintf("<b>%s</b><br>Clones of %s cells: %s clones, %s cells (%.1f%% of cells)",
+                              d$sample, b, comma(d$clones), comma(d$cells), 100 * d$frac),
+               hoverinfo = "text", textposition = "none")
+  }
+  fig_occ <- fig_occ %>%
+    vdj_ply("Clonal space occupancy", "vdj_qc_clonal_space_occupancy",
+            subtitle = sprintf("Share of each sample's cells by the size of the clone they belong to · %d samples",
+                               n_occ),
+            height = H_occ, barmode = "stack", bargap = 0.2,
+            yaxis = sample_axis(ord_occ[[1]], n_occ),
+            xaxis = list(title = "<b>Fraction of cells</b>", side = "top", tickformat = ".0%",
+                         range = c(0, 1), gridcolor = VDJ_GRID, zeroline = FALSE, fixedrange = TRUE),
+            legend = list(orientation = "h", x = 0, xanchor = "left", y = top_y(H_occ), yanchor = "bottom",
+                          traceorder = "normal", title = list(text = "Cells per clone: ")),
+            updatemenus = sort_menu(ord_occ, y = top_y(H_occ, px = 112)),
+            margin = list(t = 165, r = 20, b = 20))
 
-# #| label: clone-rank
-# 
-# 
-# clone_rank_tbl_plot <- pairing_all %>%
-#   filter(!is.na(clone_id), clone_id != "") %>%
-#   count(sample, clone_id, name = "n_cells") %>%
-#   group_by(sample) %>%
-#   arrange(desc(n_cells), .by_group = TRUE) %>%
-#   mutate(rank = row_number()) %>%
-#   ungroup()
-# 
-# save_table_safe(clone_rank_tbl_plot, "clone_rank_abundance.tsv")
-# 
-# if (nrow(clone_rank_tbl_plot) > 0) {
-#   p_clone_rank <- ggplot(clone_rank_tbl_plot, aes(x = rank, y = n_cells, color = sample)) +
-#     geom_line(linewidth = 0.9, alpha = 0.8) +
-#     geom_point(size = 1.2, alpha = 0.9) +
-#     scale_x_log10() +
-#     scale_y_log10() +
-#     labs(
-#       title = "Clone Rank-Abundance Curve",
-#       subtitle = "All detected clonotypes are shown.",
-#       x = "Clone rank (log10)",
-#       y = "Cells per clone (log10)",
-#       color = "Sample"
-#     ) +
-#     theme_scratch_pub(params$base_size)
-# 
-#   print(p_clone_rank)
-#   save_plot_safe(p_clone_rank, glue("clone_rank_abundance.{params$figure_format}"))
-# } else {
-#   cat("No clonotypes were available to build the clone rank-abundance curve.")
-# }
-# 
-# # if (!is.null(clone_rank_tbl) && nrow(clone_rank_tbl) > 0) {
-# #   p_clone_rank <- ggplot(clone_rank_tbl, aes(x = rank, y = n_cells, color = sample)) +
-# #     geom_line(linewidth = 0.9, alpha = 0.8) +
-# #     geom_point(size = 1.2, alpha = 0.9) +
-# #     scale_x_log10() +
-# #     scale_y_log10() +
-# #     labs(
-# #       title = "Clone Rank-Abundance Curve",
-# #       subtitle = glue("Only clones with at least {params$min_clone_size_plot} cells are shown."),
-# #       x = "Clone rank (log10)",
-# #       y = "Cells per clone (log10)",
-# #       color = "Sample"
-# #     ) +
-# #     theme_scratch_pub(params$base_size)
-# # 
-# #   p_clone_rank
-# #   save_plot_safe(p_clone_rank, glue("clone_rank_abundance.{params$figure_format}"))
-# # }
+  p_occ <- occ %>%
+    mutate(sample = factor(sample, levels = rev(ord_occ[[1]])),
+           bin = factor(bin, levels = rev(size_bins))) %>%
+    ggplot(aes(y = sample, x = frac, fill = bin)) +
+    geom_col(width = 0.8, colour = "white", linewidth = 0.15) +
+    scale_fill_manual(values = size_cols, breaks = size_bins, name = "Cells per clone") +
+    scale_x_continuous(labels = scales::percent_format(accuracy = 1),
+                       expand = expansion(mult = c(0, 0.01)), position = "top") +
+    labs(title = "Clonal space occupancy",
+         subtitle = "Share of cells by clone size; samples ordered from most to least expanded",
+         x = "Fraction of cells", y = NULL) +
+    theme_vdj_static(n_occ)
+  save_plot_safe(p_occ, glue("clonal_space_occupancy.{params$figure_format}"),
+                 width = 9, height = in_for_samples(n_occ))
+
+  # ---- 2. rank-abundance curves ----
+  samp_patient <- pairing_all %>%
+    mutate(sample = as.character(sample), patient_id = as.character(patient_id)) %>%
+    group_by(sample) %>%
+    summarise(patient = dplyr::first(na.omit(patient_id)), .groups = "drop") %>%
+    mutate(patient = ifelse(is.na(patient) | patient == "", "No patient_id", patient))
+  rank_pts <- clone_rank_tbl_plot %>%
+    mutate(sample = as.character(sample)) %>%
+    group_by(sample, n_cells) %>%
+    filter(rank == min(rank) | rank == max(rank)) %>%
+    ungroup() %>%
+    arrange(sample, rank) %>%
+    left_join(samp_patient, by = "sample")
+  rank_samples <- natural_order(rank_pts$sample)
+  base_col <- hex_alpha("#2a78d6", 0.45)
+
+  fig_rank <- plot_ly()
+  for (s in rank_samples) {
+    d <- rank_pts %>% filter(sample == s)
+    fig_rank <- fig_rank %>%
+      add_trace(data = d, x = ~rank, y = ~n_cells, type = "scatter", mode = "lines",
+                name = s, showlegend = FALSE, line = list(color = base_col, width = 1.3),
+                text = sprintf("<b>%s</b><br>Patient: %s<br>Clone rank %s: %s cells",
+                               s, d$patient, comma(d$rank), comma(d$n_cells)),
+                hoverinfo = "text")
+  }
+  rank_pat <- samp_patient$patient[match(rank_samples, samp_patient$sample)]
+  pats <- natural_order(setdiff(rank_pat, "No patient_id"))
+  rank_menu <- NULL
+  if (length(pats) > 0) {
+    hl <- function(p) {
+      on <- rank_pat == p
+      list(list(`line.color` = as.list(ifelse(on, "#eb6834", hex_alpha("#9b9a95", 0.25))),
+                `line.width` = as.list(ifelse(on, 2.2, 1))),
+           as.list(seq_along(rank_samples) - 1))
+    }
+    btns <- c(
+      list(list(method = "restyle", label = "All samples",
+                args = list(list(`line.color` = as.list(rep(base_col, length(rank_samples))),
+                                 `line.width` = as.list(rep(1.3, length(rank_samples)))),
+                            as.list(seq_along(rank_samples) - 1)))),
+      lapply(pats, function(p) list(method = "restyle", label = paste("Highlight", p), args = hl(p)))
+    )
+    rank_menu <- list(list(type = "dropdown", direction = "down", x = 1, y = 1, xanchor = "right",
+                           yanchor = "bottom", bgcolor = "white", bordercolor = VDJ_MUTED,
+                           font = list(size = 11), buttons = btns))
+  }
+  fig_rank <- fig_rank %>%
+    vdj_ply("Clone rank-abundance", "vdj_qc_clone_rank_abundance",
+            subtitle = sprintf("Every clonotype in %d samples · hover a line to name its sample",
+                               length(rank_samples)),
+            height = 560, hovermode = "closest",
+            xaxis = list(title = "<b>Clone rank</b>", type = "log", dtick = 1, gridcolor = VDJ_GRID,
+                         zeroline = FALSE),
+            yaxis = list(title = "<b>Cells per clone</b>", type = "log", dtick = 1, gridcolor = VDJ_GRID,
+                         zeroline = FALSE),
+            updatemenus = rank_menu,
+            margin = list(t = 90, l = 70, r = 20))
+
+  # Static version (Master Summary embeds clone_rank_abundance.png): no per-sample legend,
+  # coloured by patient when there are few enough patients to tell apart.
+  n_pat <- length(pats)
+  rank_static <- rank_pts %>% mutate(patient = factor(patient, levels = c(pats, "No patient_id")))
+  if (n_pat >= 1 && n_pat <= length(VDJ_CAT)) {
+    pat_cols <- c(setNames(VDJ_CAT[seq_len(n_pat)], pats), "No patient_id" = "#9b9a95")
+    p_clone_rank <- ggplot(rank_static, aes(rank, n_cells, group = sample, colour = patient)) +
+      geom_line(linewidth = 0.4, alpha = 0.7) +
+      scale_colour_manual(values = pat_cols, name = "Patient", drop = TRUE)
+  } else {
+    p_clone_rank <- ggplot(rank_static, aes(rank, n_cells, group = sample)) +
+      geom_line(linewidth = 0.4, alpha = 0.45, colour = "#2a78d6")
+  }
+  p_clone_rank <- p_clone_rank +
+    scale_x_log10(labels = comma) +
+    scale_y_log10(labels = comma) +
+    labs(title = "Clone rank-abundance",
+         subtitle = sprintf("Every clonotype in %d samples (one line per sample)", length(rank_samples)),
+         x = "Clone rank", y = "Cells per clone") +
+    theme_vdj_static(20) +
+    theme(panel.grid.major = element_line(colour = VDJ_GRID, linewidth = 0.3),
+          legend.position = "right")
+  save_plot_safe(p_clone_rank, glue("clone_rank_abundance.{params$figure_format}"),
+                 width = 8, height = 5.5)
+} else {
+  cat("No clonotypes were available to build the clonality figures.")
+}
+if (!is.null(fig_occ)) fig_occ
+if (!is.null(fig_rank)) fig_rank
 ```
 
 ### Metadata-stratified summaries
