@@ -441,78 +441,25 @@ unique_patients = sorted(clonotypes_pheno_df[subject_col].dropna().unique())
 #| output: asis
 #| echo: false
 
-import matplotlib
-import matplotlib.pyplot as plt
-from upsetplot import from_contents, UpSet
 import warnings
 
-
 from IPython.display import display, Markdown
-import matplotlib.pyplot as plt
-import sys
 
 warnings.filterwarnings("ignore")
 
+
 def create_patient_upset_figure(df, patient_id):
+    """Interactive UpSet of clones shared between phenotypes (rt_upset in _report_theme)."""
     df_clean = df.dropna(subset=['phenotype', 'junction_aa']).copy()
     phenotypes = sorted(df_clean['phenotype'].unique())
     if len(phenotypes) < 2:
         return None
-
     clones_by_pheno = {
-        p: list(df_clean[df_clean['phenotype'] == p]['junction_aa'].unique())
+        p: set(df_clean[df_clean['phenotype'] == p]['junction_aa'].unique())
         for p in phenotypes
     }
-    upset_data = from_contents(clones_by_pheno)
-    if upset_data.empty:
-        return None
-
-    plt.close('all')
-    upset = UpSet(
-        upset_data,
-        subset_size='count',
-        show_counts=False,
-        sort_by='cardinality',
-        facecolor='black'
-    )
-    fig = plt.figure(figsize=(10, 6))
-    axes = upset.plot(fig=fig)
-
-    # 1. Annotate intersection sizes (vertical bars)
-    ax_intersections = axes['intersections']
-    for bar in ax_intersections.patches:
-        h = bar.get_height()
-        if h > 0:
-            ax_intersections.text(bar.get_x() + bar.get_width() / 2, h + 0.1,
-                    str(int(h)), ha='center', va='bottom', fontsize=9)
-
-    # 2. Annotate set sizes (horizontal total bars)
-    ax_totals = axes['totals']
-    
-    # Calculate a dynamic offset (5% of the largest bar) to avoid text touching the bar
-    max_width = max([bar.get_width() for bar in ax_totals.patches], default=1)
-    offset = max_width * 0.05  
-
-    for bar in ax_totals.patches:
-        w = bar.get_width()
-        if w > 0:
-            # Since the totals axis is inverted, adding to 'w' pushes text to the left
-            ax_totals.text(
-                w + offset, 
-                bar.get_y() + bar.get_height() / 2,
-                str(int(w)), 
-                ha='right', va='center', fontsize=9
-            )
-            
-    # Expand the x-axis limits slightly to ensure the new text isn't cut off by the figure edge
-    # Note: current_xlim[0] is the max value because the axis is inverted
-    current_xlim = ax_totals.get_xlim()
-    ax_totals.set_xlim(current_xlim[0] * 1.25, current_xlim[1])
-
-    fig.suptitle(f'Shared Clones by Phenotype: {patient_id}', fontsize=14, y=1.02)
-    return fig
-
-
+    return rt_upset(clones_by_pheno, title=f'Clones shared between phenotypes: {patient_id}',
+                    item_label='clones', set_label='Phenotype', height=540)
 
 
 # 3. Generate Tabs
@@ -528,9 +475,7 @@ for pat in unique_patients:
     if not pat_df.empty:
         fig = create_patient_upset_figure(pat_df, pat)
         if fig:
-            # plt.show()
-            display(fig)
-            plt.close(fig)
+            rt_show(fig)
         else:
             display(Markdown(f"*Patient {pat} has fewer than 2 phenotypes — skipped.*\n"))
     else:

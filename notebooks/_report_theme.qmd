@@ -259,6 +259,94 @@ def rt_sbar(df, title, xlab, colors=None, cat_order=None, grp_order=None, legend
     return fig
 
 
+def rt_upset(contents, title='', min_degree=1, min_subset_size=1, max_subsets=40,
+             sort_by='cardinality', set_label='Set', item_label='items', height=520):
+    """An interactive UpSet plot: which items are shared by which combination of sets.
+
+    contents: {set name: iterable of members}. Returns a plotly Figure, or None when no
+    combination clears min_degree / min_subset_size (the caller then prints a note).
+
+    Reads like the classic UpSet: the bars on top are the number of items in EXACTLY that
+    combination of sets, the dots below say which sets those are, and the bars on the left
+    are each set's total. Hovering names the sets and gives the count, which the static
+    version can only do by annotating every bar.
+    """
+    from plotly.subplots import make_subplots
+    sets = {str(k): set(v) for k, v in contents.items() if v is not None}
+    sets = {k: v for k, v in sets.items() if len(v)}
+    if len(sets) < 2:
+        return None
+    names = list(sets)
+    combos = {}
+    for item in set().union(*sets.values()):
+        key = tuple(n for n in names if item in sets[n])
+        if len(key) >= min_degree:
+            combos[key] = combos.get(key, 0) + 1
+    combos = {k: v for k, v in combos.items() if v >= min_subset_size}
+    if not combos:
+        return None
+    order = sorted(combos, key=(lambda k: (-combos[k], -len(k))) if sort_by == 'cardinality'
+                   else (lambda k: (-len(k), -combos[k])))[:max_subsets]
+    counts = [combos[k] for k in order]
+    totals = [len(sets[n]) for n in names]
+
+    # shared_yaxes would hide the set names on the matrix, where UpSet puts them (between the
+    # totals and the dots), so the two row-2 panels get matching ranges set by hand instead.
+    fig = make_subplots(rows=2, cols=2, column_widths=[0.22, 0.78], row_heights=[0.62, 0.38],
+                        horizontal_spacing=0.09, vertical_spacing=0.04,
+                        shared_xaxes=True, specs=[[None, {}], [{}, {}]])
+    x = list(range(len(order)))
+    fig.add_trace(_go.Bar(
+        x=x, y=counts, marker_color=_REPORT_PALETTE[0], name='',
+        text=[f"<b>{c:,} {item_label}</b><br>in exactly: {', '.join(k)}" for k, c in zip(order, counts)],
+        textposition='none', hovertemplate='%{text}<extra></extra>', showlegend=False), row=1, col=2)
+    # Count above each bar, as the static UpSet annotates them.
+    fig.add_trace(_go.Scatter(x=x, y=counts, mode='text', text=[f"{c:,}" for c in counts],
+                              textposition='top center', textfont=dict(size=10),
+                              hoverinfo='skip', showlegend=False), row=1, col=2)
+    # Dot matrix: a filled dot where the set is in the combination, grey where it is not.
+    on_x, on_y, off_x, off_y, hov = [], [], [], [], []
+    for i, k in enumerate(order):
+        for j, n in enumerate(names):
+            if n in k:
+                on_x.append(i); on_y.append(j)
+                hov.append(f"<b>{n}</b><br>{combos[k]:,} {item_label} in exactly: {', '.join(k)}")
+            else:
+                off_x.append(i); off_y.append(j)
+    for i, k in enumerate(order):                       # line joining the dots of one combination
+        rows_ = [names.index(n) for n in k]
+        if len(rows_) > 1:
+            fig.add_trace(_go.Scatter(x=[i, i], y=[min(rows_), max(rows_)], mode='lines',
+                                      line=dict(color=_RT_INK, width=1.6), hoverinfo='skip',
+                                      showlegend=False), row=2, col=2)
+    fig.add_trace(_go.Scatter(x=off_x, y=off_y, mode='markers', hoverinfo='skip', showlegend=False,
+                              marker=dict(size=9, color='#e0e0de')), row=2, col=2)
+    fig.add_trace(_go.Scatter(x=on_x, y=on_y, mode='markers', text=hov, showlegend=False,
+                              hovertemplate='%{text}<extra></extra>',
+                              marker=dict(size=9, color=_RT_INK)), row=2, col=2)
+    fig.add_trace(_go.Bar(
+        x=totals, y=list(range(len(names))), orientation='h', marker_color='#9aa0a6', name='',
+        text=[f"<b>{n}</b><br>{t:,} {item_label} in total" for n, t in zip(names, totals)],
+        textposition='none', hovertemplate='%{text}<extra></extra>', showlegend=False), row=2, col=1)
+
+    fig.update_yaxes(title_text=f'{item_label.capitalize()} in exactly this combination',
+                     row=1, col=2, rangemode='tozero')
+    fig.update_xaxes(showticklabels=False, showgrid=False, showline=False, ticks='',
+                     range=[-0.6, len(order) - 0.4], row=1, col=2)
+    fig.update_xaxes(showticklabels=False, showgrid=False, showline=False, ticks='',
+                     range=[-0.6, len(order) - 0.4], row=2, col=2)
+    fig.update_yaxes(tickmode='array', tickvals=list(range(len(names))), ticktext=names,
+                     showgrid=False, showline=False, ticks='', tickfont=dict(size=11),
+                     range=[len(names) - 0.5, -0.5], row=2, col=2)
+    fig.update_yaxes(showticklabels=False, showgrid=False, showline=False, ticks='',
+                     range=[len(names) - 0.5, -0.5], row=2, col=1)
+    fig.update_xaxes(title_text=f'Total per {set_label.lower()}', autorange='reversed',
+                     row=2, col=1)
+    fig.update_layout(title=dict(text=title), height=height, bargap=0.25,
+                      margin=dict(l=10, t=70, r=20, b=50))
+    return fig
+
+
 # ---- Tables ------------------------------------------------------------------
 def rt_table(df, title='', max_height='400px', formatter=None):
     """A table styled like the Master Summary's (light grey header, striped compact rows, text

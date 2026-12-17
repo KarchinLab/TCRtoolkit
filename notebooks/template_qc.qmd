@@ -69,7 +69,6 @@ import sys
 import pandas as pd
 import math
 import matplotlib.pyplot as plt
-import seaborn as sns
 from matplotlib.colors import LinearSegmentedColormap
 import plotly.express as px
 import plotly.graph_objects as go
@@ -496,11 +495,6 @@ group_opts = [
     if col not in exclude_cols and col in meta.columns and plot_df[col].nunique() < 35
 ]
 
-# Seaborn's theme resets matplotlib's rcParams, so restate the report theme's (_report_theme.qmd).
-sns.set_theme(style="whitegrid", context="paper", font_scale=1.1, palette=_REPORT_PALETTE,
-              rc={"axes.spines.top": False, "axes.spines.right": False,
-                  "axes.titlelocation": "left", "grid.color": "#ebebeb"})
-
 # --- 2. Start Quarto Tabs ---
 print("::: {.panel-tabset}")
 
@@ -540,31 +534,42 @@ for col in group_opts:
     color_map = {c: _REPORT_PALETTE[i % len(_REPORT_PALETTE)] for i, c in enumerate(unique_cats)}
 
     # ===========================
-    # PLOT 1: SEABORN (Summary)
+    # PLOT 1: mean profile per group, with a 95 % confidence band
     # ===========================
-    plt.figure(figsize=(6, 4.5)) # Standard size
+    # Interactive like the rest of the report: the band is drawn as a filled region between
+    # the confidence limits, so hovering still gives the mean and the interval.
+    summ = (melted.groupby([col, 'q'])['Diversity']
+                  .agg(mean='mean', sd='std', n='count').reset_index())
+    summ['sem'] = summ['sd'].fillna(0) / summ['n'].clip(lower=1) ** 0.5
+    summ['lo'] = (summ['mean'] - 1.96 * summ['sem']).clip(lower=1e-9)
+    summ['hi'] = summ['mean'] + 1.96 * summ['sem']
 
-    sns.lineplot(
-        data=melted,
-        x='q', y='Diversity',
-        hue=col, style=col,
-        markers=True, dashes=False,
-        linewidth=2.5,
-        palette=color_map,
-        err_style='band', errorbar=('ci', 95)
-    )
-
-    plt.yscale('log')
-    plt.ylim(mpl_ylim) 
-    plt.xticks([0, 1, 2], ['q=0\n(Richness)', 'q=1\n(Shannon)', 'q=2\n(Simpson)'])
-    plt.title(f'Average Profile by {col} (with 95% CI)')
-    plt.ylabel('Effective Clones (Log Scale)')
-    plt.xlabel('')
-
-    plt.legend(bbox_to_anchor=(1.02, 1), loc='upper left', title=col,
-               fontsize='x-small', title_fontsize='small', frameon=False)
-    plt.tight_layout()
-    plt.show()
+    fig_mean = _go.Figure()
+    for c in unique_cats:
+        d = summ[summ[col] == c].sort_values('q')
+        if d.empty:
+            continue
+        rgb = tuple(int(color_map[c][i:i + 2], 16) for i in (1, 3, 5))
+        fig_mean.add_trace(_go.Scatter(
+            x=list(d['q']) + list(d['q'])[::-1], y=list(d['hi']) + list(d['lo'])[::-1],
+            fill='toself', fillcolor=f'rgba({rgb[0]},{rgb[1]},{rgb[2]},0.18)',
+            line=dict(width=0), hoverinfo='skip', showlegend=False))
+        fig_mean.add_trace(_go.Scatter(
+            x=d['q'], y=d['mean'], mode='lines+markers', name=str(c),
+            line=dict(color=color_map[c], width=2.5), marker=dict(size=8),
+            customdata=d[['lo', 'hi', 'n']].to_numpy(),
+            hovertemplate=(f'<b>{c}</b><br>%{{y:.1f}} effective clones'
+                           '<br>95 % CI %{customdata[0]:.1f}–%{customdata[1]:.1f}'
+                           '<br>%{customdata[2]:.0f} samples<extra></extra>')))
+    fig_mean.update_layout(
+        title=f'Average profile by {col} (with 95 % confidence interval)',
+        height=450, hovermode='x unified',
+        xaxis=dict(tickmode='array', tickvals=[0, 1, 2],
+                   ticktext=['q=0 (Richness)', 'q=1 (Shannon)', 'q=2 (Simpson)'],
+                   title='Sensitivity (q)'),
+        yaxis=dict(title='Effective clones (log scale)', type='log', range=plotly_yrange),
+        legend=dict(title=col))
+    rt_show(fig_mean)
 
     # ===========================
     # PLOT 2: PLOTLY (Interactive)

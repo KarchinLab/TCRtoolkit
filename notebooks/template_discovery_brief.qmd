@@ -659,8 +659,6 @@ The height of this bar tells you the number of T-cell clones that persisted betw
 #| output: asis
 #| echo: false
 
-import upsetplot
-import matplotlib.pyplot as plt
 import warnings
 
 # Ensure your dataframe merges are intact before this step
@@ -668,7 +666,7 @@ meta = meta.reset_index(drop=True)
 concat_df = concat_df.merge(meta[['sample', 'origin', timepoint_col, timepoint_order_col, alias_col]], on='sample', how='left')
 
 def create_upset_tabs(df, patient_list):
-    """Generates Quarto tabs per patient, displaying native Matplotlib UpSet plots."""
+    """One tab per patient, each with an interactive UpSet plot (rt_upset in _report_theme)."""
     print("::: {.panel-tabset}\n")
     
     for patient_id in patient_list:
@@ -688,53 +686,15 @@ def create_upset_tabs(df, patient_list):
         # Extracting clones (junction_aa) by timepoint (and compartment)
         clones_by_timepoint = {tp: set(patient_df[set_lab == tp]['junction_aa']) for tp in timepoints}
 
-        upset_data = upsetplot.from_contents(clones_by_timepoint)
+        fig = rt_upset(clones_by_timepoint,
+                       title=f'Clones shared between samples \u2014 {patient_id}',
+                       item_label='clones', set_label='Sample',
+                       height=560)
+        if fig is None:
+            print("Not enough clones to compare these samples.\n")
+        else:
+            rt_show(fig)
 
-        # Generate Matplotlib figure
-        mpl_fig = plt.figure(figsize=(12, 7))
-        
-        # Capture the dictionary of axes returned by the plot function
-        axes_dict = upsetplot.plot(upset_data, fig=mpl_fig, sort_by='cardinality', show_counts=False)
-        
-        # --- 1. Annotate Intersections (Vertical Bars) ---
-        ax_intersections = axes_dict['intersections']
-        for bar in ax_intersections.patches:
-            h = bar.get_height()
-            if h > 0:
-                ax_intersections.text(
-                    bar.get_x() + bar.get_width() / 2, 
-                    h + 0.1,
-                    str(int(h)), 
-                    ha='center', va='bottom', fontsize=9
-                )
-
-        # --- 2. Annotate Set Sizes / Totals (Horizontal Bars) ---
-        ax_totals = axes_dict['totals']
-        
-        # Calculate a dynamic offset (5% of the max width) to prevent text touching the bar
-        max_width = max([bar.get_width() for bar in ax_totals.patches] + [1])
-        offset = max_width * 0.05
-
-        for bar in ax_totals.patches:
-            w = bar.get_width()
-            if w > 0:
-                # Because the axis is inverted, adding to 'w' pushes the text left
-                ax_totals.text(
-                    w + offset,
-                    bar.get_y() + bar.get_height() / 2,
-                    str(int(w)),
-                    ha='right', va='center', fontsize=9
-                )
-                
-        # Expand the x-axis limits slightly to ensure the text isn't cut off
-        # Note: current_xlim[0] is the max value (left side) because of the inversion
-        current_xlim = ax_totals.get_xlim()
-        ax_totals.set_xlim(current_xlim[0] * 1.25, current_xlim[1])
-        
-        plt.suptitle(f'UpSet Plot for {patient_id}', fontsize=16)
-        plt.show()
-        plt.close(mpl_fig)
-        
         print("\n\n")
         
     print(":::\n")
@@ -743,11 +703,6 @@ def create_upset_tabs(df, patient_list):
 set_cols = [timepoint_col] + (['origin'] if 'origin' in concat_df.columns else [])
 timepoint_counts = concat_df[[subject_col] + set_cols].drop_duplicates().groupby(subject_col).size()
 upset_patients = timepoint_counts[timepoint_counts > 1].index.tolist()
-
-# Suppress warnings
-warnings.filterwarnings("ignore", category=FutureWarning, module="upsetplot.plotting")
-warnings.filterwarnings("ignore", category=FutureWarning, module="upsetplot.data")
-warnings.filterwarnings("ignore", category=UserWarning, message="This figure includes Axes that are not compatible with tight_layout")
 
 # Create and display the tabs
 if upset_patients:
@@ -2121,7 +2076,6 @@ The UpSet plot below shows the number of clones shared between different combina
 #| echo: false
 
 import matplotlib.pyplot as plt
-from upsetplot import from_contents, UpSet
 
 def plot_public_clones_upset(concat_df, subject_col, min_shared_patients=2):
     """
@@ -2141,80 +2095,23 @@ def plot_public_clones_upset(concat_df, subject_col, min_shared_patients=2):
         print("Only one patient present; skipping UpSet plot (needs ≥ 2 patients to show intersections).")
         return
 
-    # --- 2. Convert to UpSet Multi-Index Format ---
-    upset_data = from_contents(patient_contents)
-    
-    if upset_data.empty:
-        print("No data available to plot.")
+    # --- 2. Draw it ---
+    # min_degree keeps only clones seen in at least min_shared_patients patients: a clone in
+    # one patient is not public, and those columns would swamp the plot.
+    fig = rt_upset(patient_contents,
+                   title=f"Public clones (shared by \u2265 {min_shared_patients} patients)",
+                   min_degree=min_shared_patients, sort_by='degree',
+                   item_label='clones', set_label='Patient', height=520)
+    if fig is None:
+        print(f"No clone is shared by {min_shared_patients} or more patients, so there is "
+              f"nothing to plot.")
         return
+    # In a one-tab tabset, so the figure sits in the same box as the brief's other figures.
+    print("::: {.panel-tabset}\n")
+    print("## All patients\n")
+    rt_show(fig)
+    print("\n:::\n")
 
-    # UpSet needs at least one clone shared by min_shared_patients patients to draw a column;
-    # with none (e.g. unrelated patients) it fails on an empty plot.
-    n_patients_per_clone = upset_data.index.to_frame(index=False).sum(axis=1)
-    if not (n_patients_per_clone >= min_shared_patients).any():
-        print(f"No clone is shared by {min_shared_patients} or more patients; skipping the UpSet plot.")
-        return
-    
-    # --- 3. Build and Render the UpSet Plot ---
-    try:
-        upset = UpSet(upset_data, 
-              subset_size='count', 
-              min_degree=min_shared_patients, 
-              show_counts=False,
-              sort_by='-degree',  
-              facecolor='black')
-
-        fig = plt.figure(figsize=(10, 5))
-        axes = upset.plot(fig=fig)
-
-        # --- Annotate Intersection Sizes (Vertical Bars) ---
-        ax = axes['intersections']
-        for bar in ax.patches:
-            h = bar.get_height()
-            if h > 0:
-                ax.text(
-                    bar.get_x() + bar.get_width() / 2,
-                    h + 0.1,
-                    str(int(h)),
-                    ha='center', va='bottom', fontsize=9
-                )
-
-        # --- Annotate Set Sizes / Totals (Horizontal Bars) ---
-        ax_totals = axes['totals']
-        
-        # Calculate a dynamic offset (5% of the max width) to prevent text touching the bar
-        max_width = max([bar.get_width() for bar in ax_totals.patches] + [1])
-        offset = max_width * 0.05
-
-        for bar in ax_totals.patches:
-            w = bar.get_width()
-            if w > 0:
-                # Because the axis is inverted, adding to 'w' pushes the text left
-                ax_totals.text(
-                    w + offset,
-                    bar.get_y() + bar.get_height() / 2,
-                    str(int(w)),
-                    ha='right', va='center', fontsize=9
-                )
-                
-        # Expand the x-axis limits slightly to ensure the text isn't cut off
-        # Note: current_xlim[0] is the max value (left side) because of the inversion
-        current_xlim = ax_totals.get_xlim()
-        ax_totals.set_xlim(current_xlim[0] * 1.25, current_xlim[1])
-
-        plt.suptitle(f"Public clones (shared by \u2265 {min_shared_patients} patients)", fontsize=14,
-                     x=0.02, ha='left', y=1.02)
-        # In a one-tab tabset, so the figure sits in the same box as the brief's other figures.
-        print("::: {.panel-tabset}\n")
-        print("## All patients\n")
-        plt.show()
-        plt.close(fig)
-        print("\n:::\n")
-
-    except (TypeError, IndexError) as e:
-        print(f"Warning: UpSetPlot encountered a rendering error ({e}).")
-        print("This typically happens if only one intersection group remains after filtering.")
-        
 # ---- Usage ----
 plot_public_clones_upset(concat_df, subject_col=subject_col, min_shared_patients=2)
 

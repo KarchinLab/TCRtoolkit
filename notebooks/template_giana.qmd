@@ -482,10 +482,6 @@ The UpSet plot below visualizes the intersection of GIANA clusters across multip
 #| warning: false
 if not giana_df.empty:
 
-    import matplotlib.pyplot as plt
-    from upsetplot import from_contents, plot as upset_plot
-    import warnings
-
     # 1. Pre-filter for patients that actually have multiple timepoints
     valid_patients = []
     for patient in giana_df[subject_col].unique():
@@ -497,38 +493,18 @@ if not giana_df.empty:
     # 2. Conditionally generate the tabset
     if valid_patients:
         print("::: {.panel-tabset}\n")
-    
+
         for patient, clusters_by_timepoint in valid_patients:
             print(f"## {patient}\n")
-        
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", FutureWarning)
-                fig = plt.figure(figsize=(10, 5))
-            
-                try:
-                    upset_data = from_contents(clusters_by_timepoint)
-                
-                    # show_counts=False avoids an upsetplot error under NumPy 2;
-                    # intersection sizes are added manually below.
-                    axes = upset_plot(upset_data, show_counts=False, sort_by='cardinality', fig=fig)
-                
-                    # --- Intersection sizes ---
-                    # Grab the specific sub-plot that holds the vertical bars
-                    ax_intersections = axes['intersections']
-                
-                    # Loop through the rendered bars and add a Matplotlib text label to the top of each
-                    for container in ax_intersections.containers:
-                        ax_intersections.bar_label(container, padding=2, fontsize=9, color='black')
-                    # -------------------------------------------------------
-                
-                    plt.suptitle(f"Cluster Sharing over Time: {patient}", fontsize=14)
-                    display(save_fig(fig, f"giana_upset_{patient}"))
-                except Exception as e:
-                    print(f"\n*Could not generate plot for {patient}: {e}*\n")
-                
-                plt.close(fig)
-                print("\n")
-            
+            fig = rt_upset(dict(clusters_by_timepoint),
+                           title=f"Cluster sharing over time: {patient}",
+                           item_label='clusters', set_label='Timepoint', height=520)
+            if fig is None:
+                print(f"\n*No cluster is shared between this patient's timepoints.*\n")
+            else:
+                rt_show(fig)
+            print("\n")
+
         print(":::\n")
 
 ```
