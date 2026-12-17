@@ -537,12 +537,13 @@ nextflow_pipeline {
             assert !ran.any { it.contains("CLONAL_DYNAMICS") }
             assert !new File("${out}/clonal_dynamics").exists()
             // No report shows a dynamics section, and the rest of each report is still there.
+            // The general clonal expansion section (sec-expansion) is not timepoint-dependent.
             def reports = []
             new File(out).eachFileRecurse { if (it.name.endsWith(".html")) reports << it }
             assert reports
             reports.each { r ->
                 def html = r.text
-                assert !html.contains('id="sec-expansion"') && !html.contains('id="sec-clonal-dynamics"')
+                assert !html.contains('id="sec-clonal-dynamics"')
                 assert !html.contains('id="sec-top-clones"')
             }
         }
