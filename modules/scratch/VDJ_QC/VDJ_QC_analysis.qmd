@@ -423,6 +423,10 @@ CHAIN_COLS <- c(TRB = "#2a78d6", TRA = "#eb6834", TRG = "#1baf7a", TRD = "#6250d
 # dL >= 0.06, light end >= 2:1 vs the surface). The previous light end sat at 1.3:1, so the
 # smallest clone-size bin was almost invisible as a bar segment.
 SEQ_BLUE  <- c("#86b6ef", "#5a97e6", "#2f74cd", "#17539c", "#0b2f5e")
+# A CONTINUOUS heatmap needs a light low end instead: its cells are a gradient read against
+# a colour bar, not discrete marks that each have to stand out on their own, and starting it
+# as dark as SEQ_BLUE flattens the range so most cells read the same mid-blue.
+HEAT_BLUE <- c("#f4f8fd", "#cde2fb", "#86b6ef", "#3987e5", "#1c5cab", "#0d366b")
 
 px_for_samples <- function(n, per = 16, extra = 230, min = 460) max(min, round(n * per + extra))
 in_for_samples <- function(n, per = 0.13, extra = 1.8, min = 4.5) max(min, n * per + extra)
@@ -2145,8 +2149,8 @@ if (!is.null(v_mat) || !is.null(j_mat)) {
   zmax <- sqrt(max(unlist(lapply(mats, max)), 1e-6))
   tick_f <- c(0, 0.01, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8)
   tick_f <- tick_f[sqrt(tick_f) <= zmax * 1.001]
-  cscale <- list(list(0, "#fcfcfb"), list(0.12, SEQ_BLUE[1]), list(0.35, SEQ_BLUE[2]),
-                 list(0.6, SEQ_BLUE[3]), list(0.82, SEQ_BLUE[4]), list(1, SEQ_BLUE[5]))
+  cscale <- list(list(0, "#fcfcfb"), list(0.08, HEAT_BLUE[2]), list(0.3, HEAT_BLUE[3]),
+                 list(0.55, HEAT_BLUE[4]), list(0.8, HEAT_BLUE[5]), list(1, HEAT_BLUE[6]))
   seg_name <- c(V = "V genes", J = "J genes")
 
   panels <- lapply(names(mats), function(k) {
@@ -2205,7 +2209,7 @@ if (!is.null(v_mat) || !is.null(j_mat)) {
   brk <- sort(unique(pmin(brk, max(static_m))))
   ht_vj <- Heatmap(
     static_m, name = "Frequency",
-    col = colorRamp2(brk, colorRampPalette(c("#fcfcfb", SEQ_BLUE))(length(brk))),
+    col = colorRamp2(brk, colorRampPalette(HEAT_BLUE)(length(brk))),
     cluster_rows = nrow(static_m) > 2, cluster_columns = FALSE,
     column_split = col_grp, column_gap = grid::unit(1.5, "mm"),
     column_title_gp = grid::gpar(fontsize = 10, fontface = "bold"),
