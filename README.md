@@ -186,6 +186,22 @@ bin/tcrtk_export_figures.py <outdir>/report/template_qc/figures
 
 Inside a report, the camera button on any figure downloads it as an SVG.
 
+### Interactive figures and the container
+
+Figures built with `plot_ly()` (VDJ QC, the Master Summary, every notebook report) are
+interactive everywhere. The four Seurat-based reports — T-cell integration, CoNGA, TCRi and
+consensus clustering — draw **ggplots**, because `ggplotly()` is broken in the single-cell
+image as shipped: it pairs `plotly` 4.10.4 with `ggplot2` 4.x, and every call fails with
+`subscript out of bounds`.
+
+Bumping R `plotly` to **>= 4.11** in that image fixes it. Nothing else has to change: the
+pipeline probes `ggplotly()` once per report and, when it works, draws single-panel ggplots
+interactively from then on. Faceted plots and `patchwork` compositions stay static either way,
+since they convert poorly. Set `TCRTK_INTERACTIVE_GGPLOT=0` to keep every ggplot static.
+
+The same image also has no Python `plotly`/`kaleido`, which is what the SVG/PNG export of
+interactive figures needs; adding them there gives those reports publication files too.
+
 All figures share one publication style — a colour-blind-checked categorical palette, a single
 sequential ramp for magnitudes, Arial, thin axis lines with outside ticks and a light grid —
 set centrally in `bin/tcrtk_figures.R` (R reports) and `notebooks/_report_theme.qmd` (Python

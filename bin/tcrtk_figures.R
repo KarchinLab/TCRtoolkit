@@ -26,6 +26,7 @@ TCRTK_FONT <- "Arial, Helvetica, sans-serif"
 .tcrtk$dir <- NULL
 .tcrtk$n <- 0L
 .tcrtk$seen <- character(0)
+.tcrtk$gg_interactive <- FALSE
 
 # House defaults, merged into the BUILT layout only where the figure has not set a value.
 # (A plotly `template` would be the natural tool, but plotly's R layer flattens it into an
@@ -119,6 +120,43 @@ tcrtk_apply_theme <- function(b) {
   paste(n, substr(s, 1, 200), substr(s, max(1, n - 200), n), sep = "|")
 }
 
+# ── Static ggplots -> interactive, when the container can ───────────────────
+# TCELL_INTEGRATION, CONGA, TCRI and CONSENSUS_CLUSTERING draw ggplots because ggplotly()
+# is broken in the image as shipped: plotly 4.10.4 predates ggplot2 4.x and every call dies
+# with "subscript out of bounds" (verified in syedsazaidi/scratch-tcr, Dec 2026). Bumping R
+# plotly to >= 4.11 fixes it, so this probes once at start-up and converts only if the
+# conversion really works - the same reports stay exactly as they are until then.
+#
+# Only a plain single-panel ggplot is converted. Faceted plots and patchwork compositions
+# convert poorly, so they stay static (and are still saved as PNG + SVG).
+# Set TCRTK_INTERACTIVE_GGPLOT=0 to keep every ggplot static.
+.tcrtk_ggplotly_works <- function() {
+  if (!identical(Sys.getenv("TCRTK_INTERACTIVE_GGPLOT", "1"), "0") &&
+      requireNamespace("plotly", quietly = TRUE) &&
+      requireNamespace("ggplot2", quietly = TRUE)) {
+    ok <- tryCatch({
+      p <- ggplot2::ggplot(data.frame(x = 1:3, y = 1:3), ggplot2::aes(x, y)) + ggplot2::geom_point()
+      length(plotly::plotly_build(plotly::ggplotly(p))$x$data) > 0
+    }, error = function(e) FALSE, warning = function(w) TRUE)
+    isTRUE(ok)
+  } else FALSE
+}
+
+.tcrtk_convertible <- function(x) {
+  inherits(x, "ggplot") && !inherits(x, "patchwork") &&
+    (is.null(x$facet) || inherits(x$facet, "FacetNull"))
+}
+
+.tcrtk_gg <- function(x) {
+  w <- tryCatch(plotly::ggplotly(x), error = function(e) NULL)
+  if (is.null(w)) return(NULL)
+  ttl <- x$labels$title
+  if (!is.null(ttl) && nzchar(ttl)) {
+    w <- tryCatch(plotly::layout(w, title = list(text = ttl)), error = function(e) w)
+  }
+  w
+}
+
 # Walk a tag / tagList and theme + save every plotly widget inside it.
 .tcrtk_walk <- function(x) {
   if (inherits(x, "plotly")) return(.tcrtk_plotly(x))
@@ -142,14 +180,30 @@ tcrtk_figures_init <- function(dir) {
                  error = function(e) FALSE)
   if (!ok) return(invisible(FALSE))
   .tcrtk$dir <- normalizePath(dir, mustWork = FALSE)
+  .tcrtk$gg_interactive <- .tcrtk_ggplotly_works()
+  message(if (.tcrtk$gg_interactive)
+            "[figures] ggplotly() works here: single-panel ggplots are drawn interactively"
+          else
+            "[figures] ggplotly() unavailable (plotly < 4.11 with ggplot2 4.x): ggplots stay static")
 
   if (requireNamespace("knitr", quietly = TRUE)) {
     kn <- asNamespace("knitr")
     if (requireNamespace("htmlwidgets", quietly = TRUE)) {
+      wprint <- get("knit_print.htmlwidget", envir = asNamespace("htmlwidgets"))
       registerS3method("knit_print", "plotly", function(x, ...) {
-        x <- .tcrtk_plotly(x)
-        get("knit_print.htmlwidget", envir = asNamespace("htmlwidgets"))(x, ...)
+        wprint(.tcrtk_plotly(x), ...)
       }, envir = kn)
+      if (.tcrtk$gg_interactive) {
+        gg_orig <- get0("knit_print.ggplot", envir = asNamespace("knitr"), inherits = FALSE)
+        registerS3method("knit_print", "ggplot", function(x, ...) {
+          w <- if (.tcrtk_convertible(x)) .tcrtk_gg(x) else NULL
+          if (is.null(w)) {
+            if (is.null(gg_orig)) knitr::normal_print(x) else gg_orig(x, ...)
+          } else {
+            wprint(.tcrtk_plotly(w), ...)
+          }
+        }, envir = kn)
+      }
     }
     if (requireNamespace("htmltools", quietly = TRUE)) {
       for (cls in c("shiny.tag.list", "shiny.tag")) local({
