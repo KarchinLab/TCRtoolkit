@@ -66,3 +66,26 @@ def test_bulk_stats_from_older_runs_still_work(tmp_path):
         sample=["B1"], total_clones=[10], productive_clones=[9], nonproductive_clones=[1])))
     out = tt.bulk(str(tmp_path))
     assert out.loc[0, "input_clones"] == 10 and "input_count" not in out.columns
+
+
+def test_sample_info_removal_is_its_own_step(tmp_path):
+    # S1 passes the QC gate but is removed by the sample information check; S2 is analysed.
+    _write(tmp_path, "pseudobulk_cells.tsv", pd.DataFrame(dict(
+        unit=["S1", "S2"], sample=["S1", "S2"], source=["vdj", "vdj"],
+        n_cells_tcr=[60, 70], n_cells_no_trb=[0, 0], n_cells_trb=[60, 70], n_clones_trb=[30, 40])))
+    _write(tmp_path, "pseudobulk_qc_summary.csv", pd.DataFrame(dict(
+        sample=["S1", "S2"], n_clones=[30, 40], n_cells=[60, 70], min_clones=[25, 25],
+        min_cells=[50, 50], **{"pass": ["PASS", "PASS"]})))
+    _write(tmp_path, "sample_inclusion_summary.csv", pd.DataFrame(dict(
+        sample=["S1", "S2"], status=["REMOVED", "INCLUDED"],
+        removed_at=["Sample information check (after pseudobulk QC)", ""],
+        reason=["Missing timepoint in the sample sheet", ""])))
+    out, _ = tt.single_cell(str(tmp_path))
+    out = out.set_index("sample")
+    assert out.loc["S1", "gate_units_pass"] == 1
+    assert out.loc["S1", "cells_analysed"] == 0
+    assert out.loc["S1", "largest_loss_step"] == "sample_info_check"
+    assert out.loc["S1", "removed_at"] == "Sample information check (after pseudobulk QC)"
+    assert out.loc["S2", "cells_analysed"] == 70
+    assert pd.isna(out.loc["S2", "removed_at"])
+    assert "cells_gate_pass" not in out.columns

@@ -318,7 +318,8 @@ workflow TCRTOOLKIT_SC {
                 vdj_qc_out.qc_tables.flatten().filter { f ->
                     f.name in ['qc_filter_attrition.tsv', 'vdj_qc_summary_before_after.tsv'] },
                 pseudobulk_cells,
-                PSEUDOBULK_QC_SW.out.qc_summary
+                PSEUDOBULK_QC_SW.out.qc_summary,
+                PSEUDOBULK_QC_SW.out.inclusion
             ).collect(sort: true).ifEmpty([]),
             params.sample_sheet ? file(params.sample_sheet) : nofile,
             'singlecell'
@@ -368,7 +369,8 @@ workflow TCRTOOLKIT_SC {
             vdj_qc_out.qc_tables.flatten()
                 .filter { f -> !(f.name.startsWith('contigs_') || f.name == 'clonotypes_all.tsv') }
                 .collect().ifEmpty([]),
-            channel.empty().mix(PSEUDOBULK_QC_SW.out.qc_summary, PSEUDOBULK_QC_SW.out.v_family)
+            channel.empty().mix(PSEUDOBULK_QC_SW.out.qc_summary, PSEUDOBULK_QC_SW.out.v_family,
+                                PSEUDOBULK_QC_SW.out.inclusion)
                 .collect().ifEmpty([]),
             channel.empty()
                 .mix(BULKTCR_ANALYSIS.out.sample_stats, BULKTCR_ANALYSIS.out.v_family, BULKTCR_ANALYSIS.out.j_family,

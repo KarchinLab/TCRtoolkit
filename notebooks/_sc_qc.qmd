@@ -120,6 +120,159 @@ else:
     rb_hbar(d, "Receptors matching a GEX cell, by sample", "Match rate", height=400, tickformat='.0%')
 ```
 
+## Samples included and removed {#sec-sample-inclusion}
+
+Every sample goes through VDJ QC and then two checks, in this order. A sample removed at
+either check is left out of **every** downstream analysis and report (clonality, sharing,
+GIANA / GLIPH2 / tcrdist3, VDJdb, OLGA, clonal dynamics):
+
+1. **Pseudobulk QC gate**: too few clones or cells (`pseudobulk_qc_min_clones`,
+   `pseudobulk_qc_min_cells`).
+2. **Sample information check**: samples that pass QC but whose `patient` or `timepoint` is
+   blank in the sample sheet. They cannot be pooled by patient or placed on a timeline. To
+   bring them back, fill in the sample sheet and rerun.
+
+```{python}
+#| output: asis
+#| echo: false
+
+_inc = rb_read('pseudobulk', 'sample_inclusion_summary.csv')
+_pb = rb_read('pseudobulk', 'pseudobulk_qc_summary.csv')
+if _inc is None and _pb is not None:
+    # Older runs: no sample information check, the gate alone decides.
+    _inc = _pb.assign(status=np.where(_pb['pass'].astype(str) == 'PASS', 'INCLUDED', 'REMOVED'),
+                      removed_at=np.where(_pb['pass'].astype(str) == 'PASS', '',
+                                          'Pseudobulk QC gate (after VDJ QC)'),
+                      reason='', patient='', timepoint='')
+if _inc is None:
+    rb_note("No sample inclusion summary was produced for this run.")
+else:
+    for _c in ('patient', 'timepoint', 'reason', 'removed_at'):
+        if _c not in _inc.columns:
+            _inc[_c] = ''
+        _inc[_c] = _inc[_c].map(rb_tp) if _c == 'timepoint' else _inc[_c].fillna('').astype(str)
+    _inc['label'] = rb_label(_inc['sample'])
+    _inc['Status'] = rb_status(_inc)
+    _n = len(_inc)
+    _cnt = _inc['Status'].value_counts().reindex(RB_STATUS_ORDER, fill_value=0)
+    _n_in, _n_qc, _n_md = (int(x) for x in _cnt.values)
+    if _n_qc + _n_md == 0:
+        rb_note(f"**All {_n} samples are included** in the analyses.")
+    else:
+        rb_note(f"**{_n_in} of {_n} samples are included in the analyses.** {_n_qc} were removed "
+                f"at the pseudobulk QC gate and {_n_md} at the sample information check.",
+                'warning')
+
+    # ── Figure 1: sample flow through the checks ─────────────────────────────
+    _steps = ['Samples after VDJ QC', 'Passed pseudobulk QC gate', 'Passed sample information check']
+    _vals = [_n, _n - _n_qc, _n_in]
+    _rm_at = [[], list(_inc.loc[_inc['Status'] == RB_STATUS_ORDER[1], 'label']),
+              list(_inc.loc[_inc['Status'] == RB_STATUS_ORDER[2], 'label'])]
+    _hov = [f"<b>{st}</b><br>{v:,} of {_n:,} samples ({v / _n:.0%})"
+            + (f"<br><br><b>Removed here ({len(r)}):</b><br>{rb_names(r)}" if r else '')
+            for st, v, r in zip(_steps, _vals, _rm_at)]
+    _fig = go.Figure(go.Funnel(
+        y=_steps, x=_vals, textinfo='value+percent initial', textposition='inside',
+        insidetextfont=dict(color='white', size=13),
+        marker=dict(color=RB_STATUS_COL['Included'], line=dict(color='white', width=2)),
+        connector=dict(fillcolor='#eef3fb', line=dict(color=RB_AXIS, width=1)),
+        hovertext=_hov, hoverinfo='text'))
+    for _i, (_r, _col) in enumerate(zip(_rm_at, [None, RB_STATUS_COL[RB_STATUS_ORDER[1]],
+                                                 RB_STATUS_COL[RB_STATUS_ORDER[2]]])):
+        if _r:
+            # Funnel bars are centred on 0, so a bar's right end is at value / 2.
+            _fig.add_annotation(x=_vals[_i] / 2, y=_steps[_i], xanchor='left', xshift=10,
+                                showarrow=False, text=f"<b>−{len(_r)}</b> removed",
+                                font=dict(size=12, color=RB_INK))
+    rb_pub(_fig, "Figure 1. Samples through each check", 300, 'sample_flow',
+           margin=dict(l=230, r=40, t=60, b=30), showlegend=False,
+           xaxis=dict(visible=False), yaxis=dict(showline=False, ticks=''))
+    rb_text("**Figure 1.** Number of samples that pass each step; the label on the right is "
+            "how many the step removed. Hover a bar for the names of the samples removed there.")
+
+    # ── Figure 2: samples per patient by status ──────────────────────────────
+    _pt = _inc.assign(Patient=_inc['patient'].replace('', '(no patient)'))
+    _order = sorted(_pt['Patient'].unique(), key=lambda p: (p == '(no patient)', str(p)))
+    _fig = go.Figure()
+    for _st in RB_STATUS_ORDER:
+        _d = _pt[_pt['Status'] == _st]
+        if _d.empty:
+            continue
+        _g = _d.groupby('Patient')['label'].agg(list).reindex(_order)
+        _y = [p for p in _order if isinstance(_g.get(p), list)]
+        _x = [len(_g[p]) for p in _y]
+        _fig.add_trace(go.Bar(
+            y=_y, x=_x, orientation='h', name=_st, marker=dict(color=RB_STATUS_COL[_st],
+                                                               line=dict(color='white', width=2)),
+            text=_x, textposition='inside', insidetextanchor='middle',
+            textfont=dict(color=RB_INK if _st == RB_STATUS_ORDER[2] else 'white', size=12),
+            customdata=[rb_names(_g[p]) for p in _y],
+            hovertemplate='<b>%{y}</b> · ' + _st + ': %{x}<br><br>%{customdata}<extra></extra>'))
+    rb_pub(_fig, "Figure 2. Samples per patient, by status", max(300, 34 * len(_order) + 130),
+           'samples_per_patient', grid_x=True, barmode='stack', bargap=0.35,
+           legend=dict(traceorder='normal', orientation='h', yanchor='bottom', y=1.0, xanchor='left', x=0),
+           xaxis=dict(title='Samples', dtick=1 if _pt.groupby('Patient').size().max() <= 12 else None),
+           yaxis=dict(title='', categoryorder='array', categoryarray=_order[::-1], type='category'),
+           margin=dict(l=130, r=30, t=80, b=50))
+    rb_text("**Figure 2.** Each bar is a patient; segments count its samples by status. "
+            "Samples with no patient in the sample sheet are grouped as *(no patient)*. Click a "
+            "legend entry to hide that status.")
+
+    # ── Figure 3: patient × timepoint coverage ───────────────────────────────
+    _cv = _pt.assign(Timepoint=_pt['timepoint'].replace('', '(no timepoint)'))
+    def _tkey(t):
+        try:
+            return (0, float(t), '')
+        except ValueError:
+            return (1 if t != '(no timepoint)' else 2, 0.0, str(t))
+    _tps = sorted(_cv['Timepoint'].unique(), key=_tkey)
+    _z, _txt, _hv = [], [], []
+    for _p in _order:
+        _zr, _tr, _hr = [], [], []
+        for _t in _tps:
+            _c = _cv[(_cv['Patient'] == _p) & (_cv['Timepoint'] == _t)]
+            _ki = _c[_c['Status'] == 'Included']
+            _kr = _c[_c['Status'] != 'Included']
+            _zr.append(len(_ki) if len(_c) else None)
+            _tr.append('' if not len(_c) else (f"{len(_ki)}" + (f" (−{len(_kr)})" if len(_kr) else '')))
+            _h = f"<b>{_p}</b> · timepoint {_t}<br>{len(_ki)} included"
+            if len(_ki):
+                _h += '<br>' + rb_names(_ki['label'], 8)
+            if len(_kr):
+                _h += f"<br><br>{len(_kr)} removed:<br>" + '<br>'.join(
+                    f"{l} ({s.split(': ')[1]})" for l, s in zip(_kr['label'][:8], _kr['Status'][:8]))
+            _hr.append(_h if len(_c) else f"<b>{_p}</b> · timepoint {_t}<br>no sample")
+        _z.append(_zr); _txt.append(_tr); _hv.append(_hr)
+    _zmax = max([v for r in _z for v in r if v is not None] + [1])
+    _fig = go.Figure(go.Heatmap(
+        z=_z, x=[str(t) for t in _tps], y=_order, text=_txt, texttemplate='%{text}',
+        textfont=dict(size=12, color=RB_INK), hovertext=_hv, hoverinfo='text',
+        colorscale=[[0, '#f4f7fc'], [0.5, '#9cc0ee'], [1, '#2a78d6']], zmin=0, zmax=_zmax,
+        xgap=2, ygap=2, colorbar=dict(title=dict(text='Included<br>samples', side='top'),
+                                      thickness=12, len=0.8, outlinewidth=0, tickfont=dict(size=11))))
+    rb_pub(_fig, "Figure 3. Coverage: included samples per patient and timepoint",
+           max(300, 34 * len(_order) + 140), 'coverage_patient_timepoint',
+           xaxis=dict(title='Timepoint', type='category', side='bottom', showline=False, ticks=''),
+           yaxis=dict(title='', type='category', autorange='reversed', showline=False, ticks=''),
+           margin=dict(l=130, r=30, t=60, b=60))
+    rb_text("**Figure 3.** Number of included samples (libraries) for each patient at each "
+            "timepoint; *(−n)* is how many samples of that cell were removed. Empty cells have no "
+            "sample. Hover a cell for its samples. This is the extent of the data every "
+            "longitudinal result below is based on.")
+
+    # ── Table: every sample, filterable by status ────────────────────────────
+    _tab = (_inc.assign(sample=_inc['label'])
+                [['sample', 'patient', 'timepoint', 'Status', 'reason', 'n_clones', 'n_cells']]
+                .rename(columns={'Status': 'status'}))
+    _tab['_o'] = _tab['status'].map({s: i for i, s in enumerate(RB_STATUS_ORDER)})
+    _tab = _tab.sort_values(['_o', 'patient', 'sample'], ascending=[False, True, True]).drop(columns='_o')
+    rb_table(_tab, max_height=480, filter_col='status', name='sample_inclusion')
+    rb_text("**Table. Every sample and its status.** Removed samples are listed first, with "
+            "the reason. Search, sort by clicking a column header, filter by status, or "
+            "download the table. The same table, with the stage column, is "
+            "`pseudobulk_qc/sample_inclusion_summary.csv` in the run output.")
+```
+
 ## Sample QC and the pseudobulk gate {#sec-pseudobulk-gate}
 
 Each sample (or sample × phenotype with `--pseudobulk_by_phenotype`) needs at least
@@ -134,19 +287,64 @@ _pb = rb_read('pseudobulk', 'pseudobulk_qc_summary.csv')
 if _pb is None:
     rb_note("No pseudobulk QC summary was produced for this run.")
 else:
-    lab = rb_label(_pb['sample'])
-    d = pd.DataFrame({'x': _pb['n_clones'], 'y': _pb['n_cells'], 'grp': _pb['pass'].astype(str),
-                      'hover': [f"{l}<br>clones: {c}<br>cells: {n}<br>{p}" for l, c, n, p
-                                in zip(lab, _pb['n_clones'], _pb['n_cells'], _pb['pass'])]})
-    mc, mn = _pb['min_clones'].iloc[0], _pb['min_cells'].iloc[0]
-    rb_scat(d, "Pseudobulk QC gate (dashed lines = thresholds)", "Clonotypes", "Cells", shapes=[
-        dict(type='line', x0=mc, x1=mc, y0=0, y1=_pb['n_cells'].max() * 1.05, line=dict(dash='dash', color='grey')),
-        dict(type='line', x0=0, x1=_pb['n_clones'].max() * 1.05, y0=mn, y1=mn, line=dict(dash='dash', color='grey'))])
-    failed = [l for l, p in zip(lab, _pb['pass']) if p != 'PASS']
-    if failed:
-        rb_note(f"**{len(failed)} unit(s) failed the gate** and are excluded from every analysis in "
-                f"these reports: {', '.join(failed)}.", 'warning')
-    rb_table(_pb.assign(sample=lab))
+    _incx = rb_read('pseudobulk', 'sample_inclusion_summary.csv')
+    _pb = _pb.copy()
+    _pb['label'] = rb_label(_pb['sample'])
+    if _incx is not None:
+        _incx = _incx.assign(Status=rb_status(_incx), sample=_incx['sample'].astype(str))
+        _pb = _pb.merge(_incx[['sample', 'Status', 'reason', 'patient', 'timepoint']],
+                        on=['sample'], how='left')
+    if 'Status' not in _pb.columns or _pb['Status'].isna().all():
+        _pb['Status'] = np.where(_pb['pass'].astype(str) == 'PASS', RB_STATUS_ORDER[0], RB_STATUS_ORDER[1])
+    for _c in ('reason', 'patient', 'timepoint'):
+        if _c not in _pb.columns:
+            _pb[_c] = ''
+        _pb[_c] = _pb[_c].map(rb_tp) if _c == 'timepoint' else _pb[_c].fillna('').astype(str)
+    mc, mn = float(_pb['min_clones'].iloc[0]), float(_pb['min_cells'].iloc[0])
+    _fig = go.Figure()
+    for _st in RB_STATUS_ORDER:
+        _d = _pb[_pb['Status'] == _st]
+        if _d.empty:
+            continue
+        _fig.add_trace(go.Scatter(
+            x=_d['n_clones'].clip(lower=1), y=_d['n_cells'].clip(lower=1), mode='markers',
+            name=f"{_st} ({len(_d)})",
+            marker=dict(size=10, color=RB_STATUS_COL[_st], symbol=RB_STATUS_SYM[_st], opacity=0.9,
+                        line=dict(color='white', width=1)),
+            customdata=np.stack([_d['label'], _d['patient'].replace('', '—'),
+                                 _d['timepoint'].replace('', '—'), _d['reason'].replace('', '—')], axis=-1),
+            hovertemplate=('<b>%{customdata[0]}</b><br>patient %{customdata[1]} · timepoint '
+                           '%{customdata[2]}<br>%{x:,} clones · %{y:,} cells<br>' + _st +
+                           '<br>%{customdata[3]}<extra></extra>')))
+    _xmax = max(float(_pb['n_clones'].max()), mc) * 2
+    _ymax = max(float(_pb['n_cells'].max()), mn) * 2
+    _shapes = [dict(type='line', x0=mc, x1=mc, y0=0.8, y1=_ymax, line=dict(dash='dash', color=RB_MUTED, width=1)),
+               dict(type='line', x0=0.8, x1=_xmax, y0=mn, y1=mn, line=dict(dash='dash', color=RB_MUTED, width=1))]
+    _ann = [dict(x=np.log10(mc), y=np.log10(_ymax), xref='x', yref='y', text=f"min clones = {mc:g}",
+                 showarrow=False, xanchor='left', xshift=4, yanchor='top', font=dict(size=11, color=RB_MUTED)),
+            dict(x=np.log10(_xmax), y=np.log10(mn), xref='x', yref='y', text=f"min cells = {mn:g}",
+                 showarrow=False, xanchor='right', yanchor='bottom', font=dict(size=11, color=RB_MUTED))]
+    _menu = [dict(type='buttons', direction='right', x=1, xanchor='right', y=1.13, yanchor='bottom',
+                  showactive=True, bgcolor='white', bordercolor=RB_AXIS, font=dict(size=11),
+                  buttons=[dict(label='Log scale', method='relayout',
+                                args=[{'xaxis.type': 'log', 'yaxis.type': 'log', 'annotations': _ann}]),
+                           dict(label='Linear scale', method='relayout',
+                                args=[{'xaxis.type': 'linear', 'yaxis.type': 'linear', 'annotations': [
+                                    dict(a, x=mc if i == 0 else _xmax, y=_ymax if i == 0 else mn)
+                                    for i, a in enumerate(_ann)]}])])]
+    rb_pub(_fig, "Figure 4. Pseudobulk QC gate", 480, 'pseudobulk_qc_gate', grid_x=True, grid_y=True,
+           shapes=_shapes, annotations=_ann, updatemenus=_menu,
+           xaxis=dict(title='Clonotypes per sample', type='log'),
+           yaxis=dict(title='Cells per sample', type='log'),
+           margin=dict(l=70, r=30, t=95, b=60))
+    rb_text("**Figure 4.** Each point is a sample; dashed lines are the gate's thresholds, and "
+            "a sample must be at or above both. Colour and shape give the sample's final status, "
+            "so samples above both lines but marked as removed passed QC and were removed for "
+            "missing sample information. Switch between log and linear axes with the buttons.")
+    rb_table(_pb.assign(sample=_pb['label'])
+                [['sample', 'n_clones', 'n_cells', 'min_clones', 'min_cells', 'pass', 'Status']]
+                .rename(columns={'pass': 'qc_gate', 'Status': 'final_status'}),
+             filter_col='qc_gate', name='pseudobulk_qc_gate')
 ```
 
 ```{python}

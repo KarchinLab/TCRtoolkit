@@ -66,13 +66,145 @@ def rb_text(text):
     print(f"\n{text}\n")
 
 
-def rb_table(df, max_height=440):
-    """Whole table in a scrollable box, numbers to 3 significant digits."""
+_RB_TABLE_N = [0]
+
+_RB_TABLE_JS = """
+(function () {
+  var root = document.getElementById('%(id)s');
+  var tb = root.querySelector('tbody'); if (!tb) return;
+  var rows = Array.prototype.slice.call(tb.rows);
+  var q = root.querySelector('.rbt-q'), sel = root.querySelector('.rbt-f'), n = root.querySelector('.rbt-n');
+  var fi = %(fidx)d;
+  function apply() {
+    var t = q.value.toLowerCase(), f = sel ? sel.value : '', k = 0;
+    rows.forEach(function (r) {
+      var ok = (!t || r.textContent.toLowerCase().indexOf(t) >= 0) &&
+               (!f || r.cells[fi].textContent.trim() === f);
+      r.style.display = ok ? '' : 'none'; if (ok) k++;
+    });
+    n.textContent = k + ' of ' + rows.length + ' rows';
+  }
+  q.addEventListener('input', apply); if (sel) sel.addEventListener('change', apply);
+  function num(v) { var x = parseFloat(v.replace(/,/g, '').replace('%%', '')); return isNaN(x) || !/^[-+\\d.,%%e]+$/i.test(v) ? null : x; }
+  Array.prototype.forEach.call(root.querySelectorAll('thead th'), function (th, i) {
+    var asc = true; th.style.cursor = 'pointer'; th.title = 'Click to sort';
+    th.addEventListener('click', function () {
+      rows.sort(function (a, b) {
+        var x = a.cells[i].textContent.trim(), y = b.cells[i].textContent.trim();
+        var nx = num(x), ny = num(y);
+        var c = (nx !== null && ny !== null) ? nx - ny : x.localeCompare(y, undefined, {numeric: true});
+        return asc ? c : -c;
+      });
+      rows.forEach(function (r) { tb.appendChild(r); });
+      Array.prototype.forEach.call(root.querySelectorAll('.rbt-ar'), function (s) { s.remove(); });
+      th.insertAdjacentHTML('beforeend', '<span class="rbt-ar">' + (asc ? ' \u25B2' : ' \u25BC') + '</span>');
+      asc = !asc;
+    });
+  });
+  root.querySelector('.rbt-dl').addEventListener('click', function () {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([%(csv)s], {type: 'text/csv'}));
+    a.download = %(fname)s; document.body.appendChild(a); a.click(); a.remove();
+  });
+  apply();
+})();
+"""
+
+
+def rb_table(df, max_height=440, filter_col=None, name='table'):
+    """Interactive table: search box, click a column header to sort, optional dropdown filter
+    on one column, and a CSV download of the full table. Static styling is the Master
+    Summary's (rt_table in _report_theme.qmd); without JavaScript it is the plain table."""
     if not rb_have(df):
         rb_note("No data available.")
         return
+    import html as _html, json as _json
+    _RB_TABLE_N[0] += 1
+    tid = f"rbt{_RB_TABLE_N[0]}"
+    cols = [str(c) for c in df.columns]
+    fidx, select = -1, ''
+    if filter_col is not None and str(filter_col) in cols:
+        fidx = cols.index(str(filter_col))
+        opts = ''.join(f'<option value="{_html.escape(str(v))}">{_html.escape(str(v))}</option>'
+                       for v in pd.Series(df[filter_col]).dropna().astype(str).unique())
+        select = (f'<select class="rbt-f" aria-label="Filter by {_html.escape(str(filter_col))}">'
+                  f'<option value="">All {_html.escape(str(filter_col))}</option>{opts}</select>')
+    controls = (
+        '<div class="rbt-ctl" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;'
+        'margin:4px 0 6px;font-size:0.85rem;">'
+        '<input class="rbt-q" type="search" placeholder="Search table…" aria-label="Search table" '
+        'style="padding:4px 8px;border:1px solid #c3c2b7;border-radius:4px;min-width:200px;">'
+        f'{select}'
+        '<button class="rbt-dl" type="button" style="padding:4px 10px;border:1px solid #c3c2b7;'
+        'border-radius:4px;background:#fff;cursor:pointer;">Download CSV</button>'
+        '<span class="rbt-n" style="color:#6b6b66;"></span></div>')
+    js = _RB_TABLE_JS % dict(id=tid, fidx=fidx,
+                             csv=_json.dumps(df.to_csv(index=False)).replace('</', '<\\/'),
+                             fname=_json.dumps(f"{name}.csv"))
     # The Master Summary's table style (rt_table in _report_theme.qmd).
-    print(f"\n```{{=html}}\n{rt_table(df, max_height=f'{max_height}px').data}\n```\n")
+    body = rt_table(df, max_height=f'{max_height}px').data
+    print(f"\n```{{=html}}\n<div id=\"{tid}\" class=\"rb-itable\">{controls}{body}"
+          f"<script>{js}</script></div>\n```\n")
+
+
+# ── Publication-style figures (sample inclusion) ─────────────────────────────
+# Status colours validated for colour-vision deficiency (deutan/protan/tritan) on white;
+# every figure also encodes status by marker shape or label, never colour alone.
+RB_STATUS_ORDER = ['Included', 'Removed: pseudobulk QC gate', 'Removed: missing sample info']
+RB_STATUS_COL = dict(zip(RB_STATUS_ORDER, ['#2a78d6', '#e34948', '#eda100']))
+RB_STATUS_SYM = dict(zip(RB_STATUS_ORDER, ['circle', 'x', 'diamond']))
+RB_FONT = 'Arial, Helvetica, sans-serif'
+RB_INK, RB_MUTED, RB_AXIS, RB_GRID = '#0b0b0b', '#6b6b66', '#c3c2b7', '#e1e0d9'
+
+
+def rb_pub(fig, title, height, filename, grid_x=False, grid_y=False, **layout):
+    """Show a figure in the publication style: white, Arial, hairline axes with outside ticks,
+    recessive grid, left-aligned title; the camera button saves a vector SVG."""
+    fig.update_layout(template='simple_white', height=height,
+                      font=dict(family=RB_FONT, size=13, color=RB_INK),
+                      title=dict(text=title, x=0, xanchor='left', font=dict(size=15)),
+                      paper_bgcolor='white', plot_bgcolor='white',
+                      hoverlabel=dict(bgcolor='white', bordercolor=RB_AXIS,
+                                      font=dict(family=RB_FONT, size=12, color=RB_INK)),
+                      legend=dict(orientation='h', yanchor='bottom', y=1.0, xanchor='left', x=0,
+                                  title_text='', font=dict(size=12)))
+    fig.update_layout(**layout)
+    ax = dict(showline=True, linecolor=RB_AXIS, linewidth=1, ticks='outside', tickcolor=RB_AXIS,
+              zeroline=False, title_font=dict(size=13), tickfont=dict(size=12, color=RB_INK))
+    fig.update_xaxes(**ax, showgrid=grid_x, gridcolor=RB_GRID, gridwidth=1)
+    fig.update_yaxes(**ax, showgrid=grid_y, gridcolor=RB_GRID, gridwidth=1)
+    fig.show(config=dict(displaylogo=False, modeBarButtonsToRemove=['select2d', 'lasso2d'],
+                         toImageButtonOptions=dict(format='svg', filename=filename)))
+    print("\n")
+
+
+def rb_tp(v):
+    """A timepoint as text: 3.0 -> '3', blanks -> ''."""
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return ''
+    t = str(v).strip()
+    if t.lower() in ('nan', 'none', ''):
+        return ''
+    try:
+        f = float(t)
+        return str(int(f)) if f.is_integer() else t
+    except ValueError:
+        return t
+
+
+def rb_names(names, k=12):
+    """Hover-friendly list of sample names: k per hover, then '… and N more'."""
+    names = [str(x) for x in names]
+    head = '<br>'.join(names[:k])
+    return head + (f"<br>… and {len(names) - k} more" if len(names) > k else '')
+
+
+def rb_status(inc):
+    """The inclusion table's status as a figure label (RB_STATUS_ORDER)."""
+    st = inc['status'].astype(str)
+    at = inc['removed_at'].fillna('').astype(str)
+    return np.where(st != 'REMOVED', RB_STATUS_ORDER[0],
+                    np.where(at.str.lower().str.startswith('pseudobulk qc gate'), RB_STATUS_ORDER[1], RB_STATUS_ORDER[2]))
 
 
 def _rb_layout(fig, title, height, **axes):

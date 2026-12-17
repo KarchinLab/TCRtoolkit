@@ -69,3 +69,27 @@ process PSEUDOBULK_QC_AGGREGATE {
     python3 aggregate.py ${csv_files}
     """
 }
+
+/*
+ * SAMPLE_INCLUSION — one row per unit: INCLUDED, or REMOVED with the stage and the reason
+ * (pseudobulk QC gate, or the sample information check that follows it). The reports read
+ * it to say exactly which samples the analyses cover.
+ */
+process SAMPLE_INCLUSION {
+    tag "sample_inclusion"
+    label 'process_single'
+    container "${params.container}"
+    publishDir "${params.outdir}/pseudobulk_qc", mode: params.publish_dir_mode, overwrite: true
+
+    input:
+    path qc_summary
+    path metadata_check
+
+    output:
+    path 'sample_inclusion_summary.csv', emit: summary
+
+    script:
+    """
+    sample_inclusion.py ${qc_summary} ${metadata_check} sample_inclusion_summary.csv
+    """
+}

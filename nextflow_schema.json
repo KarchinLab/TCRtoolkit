@@ -381,6 +381,11 @@
           "default": "drop",
           "description": "'drop' = skip failing units; 'hard_stop' = abort run."
         },
+        "drop_missing_metadata": {
+          "type": "boolean",
+          "default": true,
+          "description": "After the pseudobulk QC gate, remove samples whose patient_col or timepoint_col is blank in the sample sheet (only when some samples fill that column). Removed samples are listed with the reason in the QC report."
+        },
         "patient_col": {
           "type": "string",
           "default": "patient_id",

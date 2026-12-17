@@ -15,6 +15,9 @@ Single-cell (contigs -> cells -> clonotypes):
     cells_trb / clones_trb                  cells and TRB clonotypes in the pseudobulk table
     gate_units / gate_units_pass            pseudobulk QC gate (units = sample, or sample x
                                             phenotype with --pseudobulk_by_phenotype)
+    removed_at / removal_reason             stage and reason a sample left the analyses
+                                            (pseudobulk QC gate, or the sample information
+                                            check after it); empty = analysed
     cells_analysed / clones_analysed        what the downstream analyses see
     pct_cells_analysed                      cells_analysed / vdj_input_cells
     largest_loss_step                       the step that lost the most cells
@@ -27,7 +30,7 @@ Bulk (clonotype rows and molecules -> analysed clonotypes):
 Inputs are found by name in --indir (all optional; the table holds what is present):
     qc_filter_attrition.tsv, vdj_qc_summary_before_after.tsv   (VDJ_QC)
     pseudobulk_cells.tsv                                       (SC_TO_CDR3 / VDJ_TO_BULK)
-    pseudobulk_qc_summary.csv                                  (PSEUDOBULK_QC)
+    pseudobulk_qc_summary.csv, sample_inclusion_summary.csv    (PSEUDOBULK_QC)
     pre_filter_stats.csv                                       (ANNOTATE_PROCESS, bulk)
 
 Outputs: tcr_tracking.tsv (+ vdj_qc_filter_attrition.tsv on single-cell runs).
@@ -44,6 +47,7 @@ META_COLS = ['patient', 'patient_id', 'origin', 'timepoint']
 ORDER = ['vdj_input_contigs', 'vdj_input_cells', 'vdj_qc_contigs', 'vdj_qc_cells',
          'vdj_qc_main_filter', 'pseudobulk_source', 'cells_not_in_gex', 'cells_with_tcr',
          'cells_no_trb', 'cells_trb', 'clones_trb', 'gate_units', 'gate_units_pass',
+         'removed_at', 'removal_reason',
          'cells_analysed', 'clones_analysed', 'pct_cells_analysed', 'largest_loss_step',
          'input_clones', 'nonproductive_clones', 'missing_junction_clones', 'analysed_clones',
          'pct_clones_analysed', 'input_count', 'analysed_count', 'pct_count_analysed']
@@ -95,6 +99,7 @@ def single_cell(indir):
     vdj, att = vdj_qc_counts(indir)
     pb = read(indir, 'pseudobulk_cells.tsv')
     gate = read(indir, 'pseudobulk_qc_summary.csv')
+    incl = read(indir, 'sample_inclusion_summary.csv')
     if vdj is None and pb is None:
         return None, None
 
@@ -118,16 +123,31 @@ def single_cell(indir):
         gate['unit'] = gate['sample'].astype(str)
         gate['sample'] = gate['unit'].map(unit_sample).fillna(gate['unit'])
         gate['passed'] = gate['pass'].astype(str).str.upper().isin(['PASS', 'TRUE'])
-        g = (gate.assign(c_pass=gate['n_cells'].where(gate['passed'], 0),
-                         k_pass=gate['n_clones'].where(gate['passed'], 0))
+        # Units removed by the sample information check passed the gate but are not analysed.
+        removed = set()
+        if incl is not None:
+            incl['sample'] = incl['sample'].astype(str)
+            removed = set(incl.loc[incl['status'] == 'REMOVED', 'sample'])
+        gate['analysed'] = gate['passed'] & ~gate['unit'].isin(removed)
+        g = (gate.assign(c_gate=gate['n_cells'].where(gate['passed'], 0),
+                         c_pass=gate['n_cells'].where(gate['analysed'], 0),
+                         k_pass=gate['n_clones'].where(gate['analysed'], 0))
                  .groupby('sample')
                  .agg(gate_units=('unit', 'size'), gate_units_pass=('passed', 'sum'),
+                      cells_gate_pass=('c_gate', 'sum'),
                       cells_analysed=('c_pass', 'sum'), clones_analysed=('k_pass', 'sum'))
                  .reset_index())
         out = out.merge(g, on='sample', how='outer')
         # A sample with no pseudobulk unit at all never reached the gate.
-        for c in ('gate_units', 'gate_units_pass', 'cells_analysed', 'clones_analysed'):
+        for c in ('gate_units', 'gate_units_pass', 'cells_gate_pass', 'cells_analysed', 'clones_analysed'):
             out[c] = out[c].fillna(0).astype(int)
+        if incl is not None:
+            rm = incl[incl['status'] == 'REMOVED'].copy()
+            rm['sample'] = rm['sample'].map(unit_sample).fillna(rm['sample'])
+            j = lambda v: '; '.join(dict.fromkeys(x for x in v.astype(str) if x and x != 'nan'))
+            r = (rm.groupby('sample').agg(removed_at=('removed_at', j), removal_reason=('reason', j))
+                   .reset_index())
+            out = out.merge(r, on='sample', how='left')
 
     if {'vdj_qc_cells', 'cells_with_tcr', 'pseudobulk_source'} <= set(out.columns):
         # Only GEX-route libraries lose cells at the barcode match.
@@ -140,7 +160,8 @@ def single_cell(indir):
     steps = [('vdj_qc', 'vdj_input_cells', 'vdj_qc_cells'),
              ('gex_match', None, 'cells_not_in_gex'),
              ('no_trb_chain', None, 'cells_no_trb'),
-             ('pseudobulk_gate', 'cells_trb', 'cells_analysed')]
+             ('pseudobulk_gate', 'cells_trb', 'cells_gate_pass'),
+             ('sample_info_check', 'cells_gate_pass', 'cells_analysed')]
     losses = {}
     for name, a, b in steps:
         if b not in out.columns or (a is not None and a not in out.columns):
@@ -149,6 +170,7 @@ def single_cell(indir):
     if losses:
         L = pd.DataFrame(losses).apply(pd.to_numeric, errors='coerce').fillna(0)
         out['largest_loss_step'] = L.idxmax(axis=1).where(L.max(axis=1) > 0, 'none')
+    out = out.drop(columns=['cells_gate_pass'], errors='ignore')
     return out, att
 
 

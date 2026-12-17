@@ -139,6 +139,28 @@ if alias_col not in meta.columns:
 {{< include ./_timepoint_order.qmd >}}
 
 ```{python}
+#| output: asis
+#| echo: false
+
+# Which samples these results cover: the single-cell route removes samples at the pseudobulk
+# QC gate and, after it, those with no patient / timepoint in the sample sheet
+# (SAMPLE_INCLUSION). Absent on the bulk route, where nothing is printed.
+_inc_path = os.path.join('report_bundle', 'pseudobulk', 'sample_inclusion_summary.csv')
+if os.path.isfile(_inc_path) and os.path.getsize(_inc_path) > 0:
+    _inc = pd.read_csv(_inc_path)
+    _rm = _inc[_inc['status'] == 'REMOVED']
+    if len(_rm):
+        print(f'\n::: {{.callout-warning title="Samples in this analysis: {len(_inc) - len(_rm)} of {len(_inc)}"}}\n')
+        print(f"{len(_rm)} sample(s) were removed before the analyses below and are not in any "
+              "result. The QC & Run Info report (*Samples removed from the analysis*) lists each "
+              "one with its reason.\n")
+        for _stage, _g in _rm.groupby('removed_at', sort=False):
+            print(f"- **{_stage}** ({len(_g)}): {', '.join(_g['sample'].astype(str))}")
+        print("\n:::\n")
+```
+
+
+```{python}
 #| code-fold: true
 
 meta_cols = meta.columns.tolist()
@@ -1728,6 +1750,11 @@ for row in meta.to_dict('records'):
 
     merged_df[subject_col] = row[subject_col]
     merged_df[timepoint_col] = str(row[timepoint_col])
+    # A sample without a timepoint cannot sit on the time axis (normally removed upstream
+    # by the sample information check; this guards runs with --drop_missing_metadata false).
+    if pd.isna(row.get(timepoint_order_col)):
+        print(f"Note: {row['sample']} has no timepoint; left out of this figure.")
+        continue
     merged_df[timepoint_order_col] = int(row[timepoint_order_col])
     merged_df['origin'] = row.get('origin', '')
 
