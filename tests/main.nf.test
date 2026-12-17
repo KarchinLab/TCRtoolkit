@@ -68,6 +68,43 @@ nextflow_pipeline {
 
     }
 
+    test("Single-cell VDJ-only with clonotype clustering disabled") {
+
+        tag "singlecell"
+        tag "vdj-only"
+
+        when {
+            params {
+                def cellrangerDir = "${projectDir}/tests/fixtures/singlecell/cellranger"
+                def sheet = new File("${launchDir}/vdj_only_noclust_sample_sheet.csv")
+                sheet.text = "sample,path,patient_id,condition,timepoint\n" +
+                    "PatientA_Base,${cellrangerDir}/PatientA_Base,PatientA,tumor,Base\n" +
+                    "PatientA_Post,${cellrangerDir}/PatientA_Post,PatientA,tumor,Post\n" +
+                    "PatientB_Base,${cellrangerDir}/PatientB_Base,PatientB,tumor,Base\n"
+
+                mode = "singlecell"
+                input_vdj_contigs = cellrangerDir
+                sample_sheet = sheet.path
+                outdir = "out-singlecell-vdjonly-noclust-test"
+                project_name = "singlecell_vdjonly_noclust_test"
+                run_clonotype_clustering = false
+                pseudobulk_qc_min_clones = 1
+                pseudobulk_qc_min_cells = 1
+                max_memory = "8.GB"
+                max_cpus = 4
+                container = bulkContainer
+            }
+        }
+
+        then {
+            assert workflow.success
+            // Mapping, consensus and rollups must not run when the flag is off.
+            def ran = workflow.trace.tasks().collect { it.name }
+            assert !ran.any { it.contains("CLUSTER_ROLLUP") || it.contains("CLUSTER_TO_SC") || it.contains("CONSENSUS") }
+        }
+
+    }
+
     test("Bulk mode rejects cellranger input_format") {
 
         tag "bulk"
@@ -408,6 +445,139 @@ nextflow_pipeline {
 
         then {
             assert workflow.success
+        }
+
+    }
+
+    test("Bulk compartments and cross-study reference") {
+
+        tag "bulk"
+        tag "compartment"
+        tag "reference"
+
+        when {
+            params {
+                // Tumor + blood (PBMC) samples of two GBM patients at matched protocol days
+                // (tests/test_data/compartment-example). The fixture's samplesheet lists files
+                // relative to the repository root; nf-test launches elsewhere, so the sheet is
+                // regenerated here with absolute paths.
+                def fixture = "${projectDir}/tests/test_data/compartment-example"
+                def rows = new File("${fixture}/samplesheet.csv").readLines()
+                def sheet = new File("${launchDir}/compartment_samplesheet.csv")
+                sheet.text = ([rows[0]] + rows.drop(1).collect { r ->
+                    def f = r.split(',', -1)
+                    f[-1] = "${projectDir}/${f[-1]}"
+                    f.join(',')
+                }).join('\n') + '\n'
+
+                samplesheet = sheet.path
+                outdir = "out-compartment-reference"
+                input_format = "airr"
+                run_reference_match = true
+                reference_clonotypes = "${fixture}/reference/prior_cohort_airr.tsv"
+                // run_patient=false (default): no patient-level clustering, so CLUSTER_TO_SC
+                // gets no GIANA/GLIPH2/TCRdist3 files (regression test for a staging collision).
+                run_patient = false
+                max_memory = "8.GB"
+                max_cpus = 4
+                container = bulkContainer
+            }
+        }
+
+        then {
+            def out = "${launchDir}/out-compartment-reference"
+            assert workflow.success
+            // Both patients have tumor and blood: the overlap table has one row per patient
+            // for all timepoints pooled, plus one per matched protocol day.
+            def summary = new File("${out}/compartment/compartment_overlap_summary.tsv").readLines()
+            assert summary.size() == 7
+            assert new File("${out}/compartment/compartment_overlap_status.txt").text.startsWith("ok")
+            // One reference x (8 samples + 2 patients), header included.
+            assert new File("${out}/reference/reference_overlap_summary.tsv").readLines().size() == 11
+            assert new File("${out}/reference/reference_sample_metadata.tsv").exists()
+            assert new File("${out}/reference/reference_matches.tsv").readLines().size() > 1
+            def ms = new File("${out}/report/master_summary/Master_Summary_Report.html").text
+            assert ms.contains("Clones shared between compartments")
+            assert ms.contains("Clones shared with reference studies")
+        }
+
+    }
+
+    test("Bulk without timepoints skips clonal dynamics and leaves its sections out") {
+
+        tag "bulk"
+        tag "dynamics"
+
+        when {
+            params {
+                // Rebuild the fixture with only Base rows: no patient has two timepoints.
+                def fixture = "${projectDir}/tests/test_data/minimal-example"
+                def rows = new File("${fixture}/samplesheet.csv").readLines()
+                def sheet = new File("${launchDir}/no_timepoints_samplesheet.csv")
+                sheet.text = ([rows[0]] + rows.drop(1).findAll { r ->
+                    def f = r.split(',', -1)
+                    f[3] == "Base"
+                }).join('\n') + '\n'
+
+                samplesheet = sheet.path
+                outdir = "out-no-timepoints"
+                input_format = "adaptive"
+                run_patient = true
+                max_memory = "8.GB"
+                max_cpus = 4
+                container = bulkContainer
+            }
+        }
+
+        then {
+            def out = "${launchDir}/out-no-timepoints"
+            assert workflow.success
+            def ran = workflow.trace.tasks().collect { it.name }
+            assert ran.any { it.contains("LONGITUDINAL_CHECK") }
+            assert !ran.any { it.contains("CLONAL_DYNAMICS") }
+            assert !new File("${out}/clonal_dynamics").exists()
+            // No report shows a dynamics section, and the rest of each report is still there.
+            // The general clonal expansion section (sec-expansion) is not timepoint-dependent.
+            def reports = []
+            new File(out).eachFileRecurse { if (it.name.endsWith(".html")) reports << it }
+            assert reports
+            reports.each { r ->
+                def html = r.text
+                assert !html.contains('id="sec-clonal-dynamics"')
+                assert !html.contains('id="sec-top-clones"')
+            }
+        }
+
+    }
+
+    test("Bulk without compartments or reference keeps the sections out") {
+
+        tag "bulk"
+        tag "compartment"
+
+        when {
+            params {
+                // Single-compartment cohort, no --reference_clonotypes.
+                samplesheet = "${integrationModes}/bulk_sample_patient_compare.csv"
+                outdir = "out-no-compartment"
+                input_format = "adaptive"
+                run_patient = true
+                max_memory = "8.GB"
+                max_cpus = 4
+                container = bulkContainer
+            }
+        }
+
+        then {
+            def out = "${launchDir}/out-no-compartment"
+            assert workflow.success
+            // Patients with Base and Post samples: clonal dynamics runs.
+            assert workflow.trace.tasks().any { it.name.contains("CLONAL_DYNAMICS") }
+            assert new File("${out}/compartment/compartment_overlap_status.txt").text.startsWith("skipped")
+            assert !new File("${out}/reference").exists()
+            def ms = new File("${out}/report/master_summary/Master_Summary_Report.html").text
+            assert ms.contains("No compartment comparison for this run")
+            assert !ms.contains("Clones shared with reference studies")
         }
 
     }
