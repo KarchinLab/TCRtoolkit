@@ -510,8 +510,16 @@ nextflow_pipeline {
 
         when {
             params {
-                // One Base sample per patient: no patient has two timepoints.
-                samplesheet = "../../../tests/test_data/minimal-example/samplesheet.csv"
+                // Rebuild the fixture with only Base rows: no patient has two timepoints.
+                def fixture = "${projectDir}/tests/test_data/minimal-example"
+                def rows = new File("${fixture}/samplesheet.csv").readLines()
+                def sheet = new File("${launchDir}/no_timepoints_samplesheet.csv")
+                sheet.text = ([rows[0]] + rows.drop(1).findAll { r ->
+                    def f = r.split(',', -1)
+                    f[3] == "Base"
+                }).join('\n') + '\n'
+
+                samplesheet = sheet.path
                 outdir = "out-no-timepoints"
                 input_format = "adaptive"
                 run_patient = true

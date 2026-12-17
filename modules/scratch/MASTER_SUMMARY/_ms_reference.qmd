@@ -22,7 +22,7 @@ if (have(ref_matches)) {
 #| label: reference-section
 #| results: asis
 if (ref_ran) {
-  cat("\n# Clones shared with a reference study {#sec-reference}\n\n")
+  cat("\n# Clones shared with reference studies {#sec-reference}\n\n")
   cat(paste(
     "::: {.callout-tip title=\"In short\" appearance=\"simple\"}\n",
     "- **What it shows:** which of this run's clonotypes are also in an external reference clone table",
