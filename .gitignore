@@ -54,3 +54,6 @@ logs/
 ## otherwise silently skip every template_*.qmd, which the bulk route needs.
 !notebooks/template_*.qmd
 !notebooks/_timepoint_order.qmd
+
+# report figure output written at runtime
+/figures/
