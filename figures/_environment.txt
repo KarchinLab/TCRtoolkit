@@ -1,0 +1,8 @@
+python plotly   5.24.1
+kaleido         yes
+matplotlib      3.11.2
+
+Interactive figures are saved as .html + .json; .svg + .png need kaleido.
+Without it, convert them later on any machine that has plotly and kaleido:
+  tcrtk_export_figures.py <this directory>
+Static plots (matplotlib) are always saved as PNG + SVG.

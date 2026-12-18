@@ -235,6 +235,46 @@ def _rt_hook_mpl():
 _rt_hook_mpl()
 
 
+# ---- Figure and table numbers ------------------------------------------------
+# Called from the captions (`{python} fig_no()`), which Quarto evaluates in document order,
+# so the numbers stay consecutive when a section is left out.
+_rt_counts = {'fig': 0, 'tab': 0}
+
+
+def fig_no():
+    _rt_counts['fig'] += 1
+    return _rt_counts['fig']
+
+
+def tab_no():
+    _rt_counts['tab'] += 1
+    return _rt_counts['tab']
+
+
+def rt_caption(title, text='', kind='Figure'):
+    """A numbered caption printed from an `output: asis` cell (for figures drawn conditionally)."""
+    n = fig_no() if kind == 'Figure' else tab_no()
+    print(f"\n**{kind} {n}. {title}.** {text}\n")
+
+
+# ---- Colours -----------------------------------------------------------------
+def rt_colors(values):
+    """One colour per category: the palette plus four extra hues, interpolated when there are
+    more categories than colours (state_cols() of the Master Summary)."""
+    lv = [str(v) for v in values]
+    base = _REPORT_PALETTE + ["#4d4d4d", "#b15928", "#6a3d9a", "#ff7f00"]
+    if len(lv) <= len(base):
+        return dict(zip(lv, base))
+    rgb = [tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in base]
+    out = []
+    for k in range(len(lv)):
+        t = k * (len(rgb) - 1) / (len(lv) - 1)
+        i = min(int(t), len(rgb) - 2)
+        f = t - i
+        out.append('#%02x%02x%02x' % tuple(round(a + (b - a) * f) for a, b in zip(rgb[i], rgb[i + 1])))
+    return dict(zip(lv, out))
+
+
 # ---- Figures -------------------------------------------------------------------
 # The camera button downloads an SVG (editable, any size) for figure panels.
 RT_CONFIG = dict(displaylogo=False, modeBarButtonsToRemove=['select2d', 'lasso2d'],
