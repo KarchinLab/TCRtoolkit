@@ -499,7 +499,11 @@ label_col   <- pick_col(export_cells, params$label_col,   params$label_candidate
 clone_col   <- pick_col(export_cells, params$clone_id_col, params$clone_id_candidates)
 cons_col    <- pick_col(export_cells, params$consensus_cluster_col, params$consensus_cluster_candidates)
 
-has_gex <- !is.null(tcell_roll) || !is.null(cons_roll) || !is.null(conga_roll) || !is.null(tcri_roll)
+# GEX-specific evidence only. consensus_summary_rollup.tsv is NOT evidence of a GEX object:
+# consensus clustering runs on the VDJ-only route too (it needs the sequence methods, not the
+# transcriptome), so counting cons_roll here made every VDJ-only run announce the "Full
+# single-cell (GEX + VDJ)" route and then report its own GEX tables as missing.
+has_gex <- !is.null(tcell_roll) || !is.null(conga_roll) || !is.null(tcri_roll)
 is_bulk <- identical(tolower(as_str1(params$modality)), "bulk")
 route   <- if (is_bulk) "Bulk TCR repertoire (clonotype-level; no cells)" else
            if (has_gex) "Full single-cell (GEX + VDJ)" else "VDJ-only (no GEX object)"

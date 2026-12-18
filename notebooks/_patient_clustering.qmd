@@ -145,6 +145,9 @@ def create_distance_tabs_with_heatmap(meta_df, origin_col='origin'):
 
     exclude_cols = ['sample', 'file', 'filename', 'filepath', alias_col, timepoint_order_col, subject_col, timepoint_col]
     group_opts = [c for c in meta_df.columns if c not in exclude_cols and meta_df[c].nunique() < 35]
+    # Only columns that can actually separate the cohort (see _stats_labels.qmd):
+    # a blank or constant column gave a figure identical to its neighbours.
+    group_opts = tcrtk_informative_groups(plot_df, group_opts)
 
     # --- HELPER 1: STANDARD PLOT WITH HEATMAP ---
     def plot_violin_with_heatmap(data, x_col, title, x_order=None):
@@ -164,10 +167,11 @@ def create_distance_tabs_with_heatmap(meta_df, origin_col='origin'):
     print("::: {.panel-tabset}\n")
     
     for group in group_opts:
-        print(f"### By {group}\n")
+        label = tcrtk_pretty(group, title_case=True)
+        print(f"### By {label}\n")
         group_df = plot_df.dropna(subset=[group]).copy()
         group_df[group] = group_df[group].astype(str)
-        plot_violin_with_heatmap(group_df, group, f"Distance Distribution by {group}")
+        plot_violin_with_heatmap(group_df, group, f"TCRdist3 distance distribution by {label}")
         print("\n")
         
     print(":::\n")

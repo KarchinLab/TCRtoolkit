@@ -104,6 +104,8 @@ meta = pd.read_csv(sample_table, sep=',')
 
 {{< include ./_timepoint_order.qmd >}}
 
+{{< include ./_stats_labels.qmd >}}
+
 ```{python}
 #| code-fold: true
 
@@ -177,8 +179,18 @@ behave like one clone, while 5,000 clones with $1/D = 4{,}500$ are polyclonal.
 # clone unit: TRB clonotypes for bulk, paired clones (cells) for single-cell.
 diversity_cols = ['shannon_entropy', 'inverse_simpson', 'gini_coefficient',
                   'hill_q0', 'hill_q1', 'hill_q2']
-metrics = pd.read_csv(sample_stats_csv, sep=',')[['sample'] + diversity_cols]
-metrics[diversity_cols] = metrics[diversity_cols].astype(float)
+# The depth-normalised counterparts (REPERTOIRE_METRICS). Observed richness tracks
+# library size hard enough that a "diversity by group" figure drawn on it is partly a
+# figure of who was sequenced deepest, so the rarefied metrics are plotted beside the
+# observed ones rather than instead of them: the pair is the evidence.
+rarefied_cols = ['rare_richness', 'rare_shannon_entropy', 'rare_inverse_simpson',
+                 'rare_clonality']
+_stats_all = pd.read_csv(sample_stats_csv, sep=',')
+rarefied_cols = [c for c in rarefied_cols if c in _stats_all.columns]
+_keep = ['sample'] + diversity_cols + rarefied_cols + \
+        [c for c in ('rare_depth', 'rarefied') if c in _stats_all.columns]
+metrics = _stats_all[_keep].copy()
+metrics[diversity_cols + rarefied_cols] = metrics[diversity_cols + rarefied_cols].astype(float)
 
 # Merge with metadata
 plot_df = pd.merge(metrics, meta, on='sample', how='inner')
@@ -186,7 +198,7 @@ plot_df = pd.merge(metrics, meta, on='sample', how='inner')
 metrics_to_plot = [
     'shannon_entropy', 'inverse_simpson', 'gini_coefficient',
     'hill_q0', 'hill_q1', 'hill_q2'
-]
+] + rarefied_cols
 
 # --- 3. SETUP GROUPS & ORDERING ---
 
@@ -200,13 +212,18 @@ else:
 exclude_cols = ['sample', 'file', 'total_counts']
 exclude_from_all_samples = [timepoint_col, timepoint_order_col, 'protocol_day', alias_col]
 
-# Groups for "All Samples" tab
-group_opts_all = [
+# Groups for "All Samples" tab. A column needs at least two populated levels to be a
+# grouping at all: one that is blank for the whole cohort (condition, phenotype on many
+# runs) or constant across it (modality, batch on a single-assay run) produced a full
+# figure per metric that was identical to its neighbours and carried no comparison.
+group_candidates = [
     col for col in meta.columns
     if col not in exclude_cols
     and col not in exclude_from_all_samples
     and meta[col].nunique() < 35
 ]
+group_opts_all = tcrtk_informative_groups(plot_df, group_candidates)
+group_opts_dropped = tcrtk_constant_groups(plot_df, group_candidates)
 
 # Groups for "By Patient" tab
 group_opts_patient = [timepoint_col] if timepoint_col in plot_df.columns else []
@@ -215,7 +232,7 @@ unique_patients = sorted(plot_df[subject_col].dropna().unique().tolist())
 
 # --- 4. PLOTTING FUNCTION ---
 
-def create_diversity_plot(data, x_col, y_metric, custom_order=None, plot_type="box"):
+def create_diversity_plot(data, x_col, y_metric, custom_order=None, plot_type="box", context=None):
 
     if data.empty or data[x_col].dropna().empty:
         return
@@ -237,7 +254,7 @@ def create_diversity_plot(data, x_col, y_metric, custom_order=None, plot_type="b
             hover_data=['alias'],
             category_orders={x_col: unique_cats},
             height=480,
-            title=f"{y_metric} by {x_col}"
+            title=tcrtk_fig_title(y_metric, x_col, context)
         )
 
         # Same look as the other box plots (Master Summary and report sections): the report
@@ -262,7 +279,7 @@ def create_diversity_plot(data, x_col, y_metric, custom_order=None, plot_type="b
             color_discrete_sequence=["#2c7fb8"],
             hover_data=['alias'],
             height=440,
-            title=f"{y_metric} by {x_col}"
+            title=tcrtk_fig_title(y_metric, x_col, context)
         )
 
         # Add dotted line
@@ -276,89 +293,32 @@ def create_diversity_plot(data, x_col, y_metric, custom_order=None, plot_type="b
         ))
 
     # --- STATISTICS (ONLY FOR BOXPLOTS) ---
+    # An omnibus Kruskal-Wallis over all groups first, then pairwise Mann-Whitney with
+    # Benjamini-Hochberg correction. The brackets previously drawn here used raw
+    # p-values; with six metrics, several groupings and up to six pairs each, a report
+    # runs well over a hundred of these tests, so uncorrected stars overstate the
+    # evidence. Group sizes go in the subtitle because a difference between two groups
+    # of three samples is not the same finding as one between two groups of thirty.
     stack_counter = 0
+    stats = None
 
     if plot_type == "box" and len(unique_cats) >= 2:
-
-        pairs = list(combinations(unique_cats, 2))
-
-        y_max = data[y_metric].max()
-        y_min = data[y_metric].min()
-        y_range = y_max - y_min
-        if y_range == 0:
-            y_range = 1
-
-        base_offset = y_range * 0.08      # was 0.2 → MUCH closer to boxes
-        step_size = y_range * 0.06        # was 0.15 → tighter stacking
-        text_offset = y_range * 0.015     # was 0.03 → less gap above line
-
-        for t1, t2 in pairs:
-
-            g1 = data[data[x_col] == t1][y_metric].dropna()
-            g2 = data[data[x_col] == t2][y_metric].dropna()
-
-            if len(g1) < 2 or len(g2) < 2:
-                continue
-
-            try:
-                stat, p_value = mannwhitneyu(g1, g2, alternative='two-sided')
-            except ValueError:
-                continue
-
-            if p_value >= 0.05:
-                continue
-
-            if p_value < 0.001:
-                symbol = '***'
-            elif p_value < 0.01:
-                symbol = '**'
-            else:
-                symbol = '*'
-
-            y_bracket = y_max + base_offset + (stack_counter * step_size)
-            y_text = y_bracket + text_offset
-
-            fig.add_shape(
-                type="line", xref="x", yref="y",
-                x0=t1, y0=y_bracket, x1=t2, y1=y_bracket,
-                line=dict(color="black", width=1.5)
-            )
-
-            tick_len = y_range * 0.0015
-
-            fig.add_shape(type="line", xref="x", yref="y",
-                x0=t1, y0=y_bracket, x1=t1, y1=y_bracket - tick_len)
-
-            fig.add_shape(type="line", xref="x", yref="y",
-                x0=t2, y0=y_bracket, x1=t2, y1=y_bracket - tick_len)
-
-            try:
-                x_center = (unique_cats.index(t1) + unique_cats.index(t2)) / 2
-            except:
-                x_center = 0
-
-            fig.add_annotation(
-                x=x_center,
-                y=y_text,
-                text=f"{symbol}<br>p={p_value:.3f}",
-                showarrow=False,
-                font=dict(size=10)
-            )
-
-            stack_counter += 1
-
-        extra_space = y_range * (0.15 + 0.07 * stack_counter)
-        fig.update_yaxes(range=[y_min, y_max + extra_space])
+        stats = tcrtk_group_stats(data, x_col, y_metric, unique_cats)
+        stack_counter = tcrtk_annotate_significance(fig, stats, data, y_metric, unique_cats)
 
     # --- FINAL LAYOUT ---
     dynamic_height = 480 + (stack_counter * 40)
 
+    subtitle = tcrtk_stats_subtitle(stats) if stats else ""
+    if subtitle:
+        fig.update_layout(title=dict(text=f"{fig.layout.title.text}<br>{subtitle}"))
+
     fig.update_layout(
         showlegend=False,
-        yaxis_title=y_metric,
-        xaxis_title=x_col,
-        height=dynamic_height,
-        margin=dict(t=80)
+        yaxis_title=tcrtk_pretty(y_metric, title_case=True),
+        xaxis_title=tcrtk_pretty(x_col, title_case=True),
+        height=dynamic_height + (30 if subtitle else 0),
+        margin=dict(t=100 if subtitle else 80)
     )
 
     fig.update_yaxes(showgrid=True, gridcolor='#ebebeb', zeroline=False)
@@ -366,10 +326,41 @@ def create_diversity_plot(data, x_col, y_metric, custom_order=None, plot_type="b
     fig.show()
 
 # --- 5. EXECUTION LOOP ---
+# State the rarefaction depth and who was below it. A depth-controlled metric is only
+# meaningful if the reader knows what depth, and which samples could not be held to it.
+if rarefied_cols and 'rare_depth' in plot_df.columns:
+    _depth = plot_df['rare_depth'].dropna()
+    _depth = int(_depth.iloc[0]) if len(_depth) else 0
+    _below = int((~plot_df['rarefied'].astype(bool)).sum()) if 'rarefied' in plot_df.columns else 0
+    print(f"\n::: {{.callout-tip}}\n## Observed and depth-normalised diversity\n\n"
+          f"Observed richness rises with sequencing depth on its own, so a difference "
+          f"between groups sequenced to different depths is partly a difference in library "
+          f"size. The **rarefied** tabs repeat each metric with every sample subsampled to "
+          f"**{_depth:,} receptors** (richness analytically, by Hurlbert's expectation; the "
+          f"abundance-weighted metrics averaged over 20 subsamples). Read the two together: "
+          f"a difference present in both is a difference in the repertoire, one that "
+          f"disappears when rarefied was a difference in depth.\n\n"
+          + (f"{_below} sample(s) hold fewer than {_depth:,} receptors and could not be "
+             f"subsampled; their observed values are carried over and flagged "
+             f"`rarefied = FALSE` in `sample_stats.csv`.\n" if _below else "")
+          + ":::\n\n")
+
+# Say which metadata columns were skipped as groupings rather than silently omitting the
+# figures: a reader who expects a "by condition" panel needs to know it is absent because
+# the column is empty, not because the analysis chose not to look.
+if group_opts_dropped:
+    reasons = "; ".join(f"**{tcrtk_pretty(c, title_case=True)}** ({why})"
+                        for c, why in sorted(group_opts_dropped.items()))
+    print("\n::: {.callout-note collapse=\"true\"}\n"
+          "## Groupings not shown\n\n"
+          "These sample-sheet columns cannot separate this cohort, so no figure is drawn "
+          f"for them: {reasons}. Fill the column in the sample sheet and re-run to get the "
+          "comparison.\n:::\n\n")
+
 print(":::::: {.panel-tabset}\n")  # Level 1 Start
 
 for metric in metrics_to_plot:
-    print(f"## {metric}\n")
+    print(f"## {tcrtk_pretty(metric, title_case=True)}\n")
 
     if len(unique_patients) <= 10:
         print("::::: {.panel-tabset}\n")  # Level 2 Start
@@ -378,7 +369,7 @@ for metric in metrics_to_plot:
         print("### All Samples\n")
         print(":::: {.panel-tabset}\n")  # Level 3 Start
         for group in group_opts_all:
-            print(f"#### {group}\n")
+            print(f"#### {tcrtk_pretty(group, title_case=True)}\n")
             create_diversity_plot(plot_df, group, metric)
             print("\n")
         print("::::\n")  # Level 3 End
@@ -415,7 +406,8 @@ for metric in metrics_to_plot:
                                 )
                             create_diversity_plot(
                                 origin_df, group, metric,
-                                custom_order, plot_type="line"
+                                custom_order, plot_type="line",
+                                context=f"{pat} \u00b7 {origin}"
                             )
                         else:
                             print(f"No data for {group} in {origin}, patient {pat}.")
@@ -435,7 +427,8 @@ for metric in metrics_to_plot:
                             )
                         create_diversity_plot(
                             pat_df, group, metric,
-                            custom_order, plot_type="line"
+                            custom_order, plot_type="line",
+                            context=pat
                         )
                     else:
                         print(f"No data for {group} in patient {pat}.")
@@ -448,7 +441,7 @@ for metric in metrics_to_plot:
         # Standard View (>10 patients)
         print("::::: {.panel-tabset}\n")  # Level 2 Start
         for group in group_opts_all:
-            print(f"### {group}\n")
+            print(f"### {tcrtk_pretty(group, title_case=True)}\n")
             create_diversity_plot(plot_df, group, metric)
             print("\n")
         print(":::::\n")  # Level 2 End
@@ -494,12 +487,15 @@ group_opts = [
     col for col in plot_df.columns
     if col not in exclude_cols and col in meta.columns and plot_df[col].nunique() < 35
 ]
+# Only columns with at least two populated levels: a blank or constant column
+# yields a figure identical to its neighbours (see _stats_labels.qmd).
+group_opts = tcrtk_informative_groups(plot_df, group_opts)
 
 # --- 2. Start Quarto Tabs ---
 print("::: {.panel-tabset}")
 
 for col in group_opts:
-    print(f"## {col}")
+    print(f"## {tcrtk_pretty(col, title_case=True)}")
 
     # Data Prep
     subset = plot_df[[col, 'alias', 'hill_q0', 'hill_q1', 'hill_q2']].copy()
@@ -654,12 +650,15 @@ group_opts = [
     col for col in plot_df.columns
     if col not in exclude_cols and col in meta.columns and plot_df[col].nunique() < 35
 ]
+# Only columns with at least two populated levels: a blank or constant column
+# yields a figure identical to its neighbours (see _stats_labels.qmd).
+group_opts = tcrtk_informative_groups(plot_df, group_opts)
 
 # 2. Start Quarto Tabset
 print("::: {.panel-tabset}")
 
 for col in group_opts:
-    print(f"## {col}")
+    print(f"## {tcrtk_pretty(col, title_case=True)}")
 
     fig = px.scatter(
         plot_df,
@@ -719,6 +718,9 @@ group_opts = [
     col for col in plot_df.columns
     if col not in exclude_cols and col in meta.columns and plot_df[col].nunique() < 35
 ]
+# Only columns with at least two populated levels: a blank or constant column
+# yields a figure identical to its neighbours (see _stats_labels.qmd).
+group_opts = tcrtk_informative_groups(plot_df, group_opts)
 
 # ==============================================================================
 # PLOT SET 1: RICHNESS vs INVERSE SIMPSON (The "Depth Trap" Check)
@@ -726,7 +728,7 @@ group_opts = [
 print("::: {.panel-tabset}")
 
 for col in group_opts:
-    print(f"## {col}")
+    print(f"## {tcrtk_pretty(col, title_case=True)}")
 
     fig = px.scatter(
         plot_df,
@@ -796,7 +798,7 @@ a red flag unless a blood malignancy is known.
 print("::: {.panel-tabset}")
 
 for col in group_opts:
-    print(f"## {col}")
+    print(f"## {tcrtk_pretty(col, title_case=True)}")
 
     # Create Plotly scatter
     fig = px.scatter(
@@ -1088,6 +1090,9 @@ group_opts = [
     col for col in df.columns
     if col not in exclude_cols and col in meta.columns and df[col].nunique() < 35
 ]
+# Only columns with at least two populated levels: a blank or constant column
+# yields a figure identical to its neighbours (see _stats_labels.qmd).
+group_opts = tcrtk_informative_groups(df, group_opts)
 
 # --- 3. DEFINE PLOTTING FUNCTION ---
 def create_richness_plot(data, group_col, custom_order=None):
@@ -1181,6 +1186,9 @@ group_opts = [
     col for col in bias_plot_df.columns
     if col not in exclude_cols and col in meta.columns and bias_plot_df[col].nunique() < 35
 ]
+# Only columns with at least two populated levels: a blank or constant column
+# yields a figure identical to its neighbours (see _stats_labels.qmd).
+group_opts = tcrtk_informative_groups(bias_plot_df, group_opts)
 
 # --- 3. CALCULATE UNIFIED AXIS LIMITS ---
 # Find the absolute min and max across BOTH axes to ensure a perfect 1:1 square
@@ -1196,7 +1204,7 @@ log_max = np.log10(global_max) + 0.15
 print("::: {.panel-tabset}\n")
 
 for col in group_opts:
-    print(f"## {col}\n")
+    print(f"## {tcrtk_pretty(col, title_case=True)}\n")
 
     # Calculate Correlation (Log-Log)
     x_val = bias_plot_df['total_counts']
@@ -1206,13 +1214,28 @@ for col in group_opts:
     x_log = np.log1p(x_val)
     y_log = np.log1p(y_val)
 
+    # The same correlation on the depth-normalised richness. Reporting only the observed
+    # one states a problem and leaves it there; reporting both says whether rarefaction
+    # actually removed it, which is what a reviewer asks next.
+    corr_rare = None
+    if 'rare_richness' in bias_plot_df.columns:
+        rare_log = np.log1p(bias_plot_df['rare_richness'])
+        ok = np.isfinite(x_log) & np.isfinite(rare_log)
+        if ok.sum() > 1 and rare_log[ok].nunique() > 1:
+            corr_rare, _ = pearsonr(x_log[ok], rare_log[ok])
+
+    label = tcrtk_pretty(col, title_case=True)
     if len(x_log) > 1:
         corr, _ = pearsonr(x_log, y_log)
-        status = "⚠️ BIAS" if corr > 0.8 else "Pass"
-        title_str = f'Depth Bias by {col}<br>R = {corr:.2f} ({status})' 
+        status = "⚠️ depth-driven" if corr > 0.8 else "Pass"
+        title_str = f'Depth bias by {label}<br><sub>observed richness vs depth: R = {corr:.2f} ({status})'
+        if corr_rare is not None:
+            title_str += (f" · after rarefaction: R = {corr_rare:.2f}"
+                          f" ({'still depth-driven' if corr_rare > 0.8 else 'corrected'})")
+        title_str += '</sub>'
     else:
         corr = 0
-        title_str = f'Depth Bias by {col}<br>(Not enough data)'
+        title_str = f'Depth bias by {label}<br><sub>(not enough data)</sub>'
 
     # Force Categorical Coloring
     bias_plot_df[col] = bias_plot_df[col].astype(str)
@@ -1244,14 +1267,20 @@ for col in group_opts:
 
     # Add diagonal warning if correlation is high
     if corr > 0.8:
+        note = "<b>Observed richness is driven by depth</b>"
+        if corr_rare is not None:
+            note += ("<br><sub>use the rarefied metrics for between-group comparisons</sub>"
+                     if corr_rare <= 0.8 else
+                     "<br><sub>rarefaction did not remove it: compare within depth strata</sub>")
         fig.add_annotation(
             x=0.05,
             y=0.95,
             xref="paper",
             yref="paper",
-            text="<b>Strong Depth Bias</b>",
+            text=note,
+            align="left",
             showarrow=False,
-            font=dict(color="red", size=14)
+            font=dict(color="#b03a1a", size=13)
         )
 
     # --- ENFORCE 1:1 SCALE & CLEAN LOG GRIDS ---
@@ -1455,12 +1484,15 @@ def _plot_v_pca(_vsrc, _vlabel, _hl="##"):
         col for col in meta.columns
         if col not in exclude_cols and meta[col].nunique() < 35
     ]
+    # Only columns with at least two populated levels: a blank or constant column
+    # yields a figure identical to its neighbours (see _stats_labels.qmd).
+    group_opts = tcrtk_informative_groups(meta, group_opts)
 
     # --- 4. Generate Tabs & Plotly Charts ---
     print("::: {.panel-tabset}\n")
 
     for col in group_opts:
-        print(f"{_hl} {col}\n")
+        print(f"{_hl} {tcrtk_pretty(col, title_case=True)}\n")
 
         # Force categorical coloring
         plot_data[col] = plot_data[col].astype(str)

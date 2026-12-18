@@ -28,6 +28,10 @@ RB_TOP_CLUSTERS = 20
 def rb_read(module, name):
     """A module table from the bundle, or None when the module did not run / wrote nothing."""
     path = os.path.join(RB_DIR, module, name)
+    # Large per-contig tables are published gzipped (see save_table_safe in VDJ_QC);
+    # callers still ask for them by their plain name. read_csv decompresses by extension.
+    if not os.path.isfile(path) and os.path.isfile(path + '.gz'):
+        path = path + '.gz'
     if not os.path.isfile(path) or os.path.getsize(path) == 0:
         return None
     try:

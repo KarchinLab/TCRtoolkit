@@ -91,6 +91,8 @@ This pipeline can be used to analyze both **single-cell and bulk TCR data**. Ple
   It focuses on population-level measures  
 :::
 
+{{< include ./_stats_labels.qmd >}}
+
 {{< include ./template_overlap.qmd >}}
 
 {{< include ./template_sharing.qmd >}}

@@ -6,6 +6,24 @@
 # timepoints by position in that list; any timepoint not listed sorts after the
 # listed ones. When timepoint_order is empty, timepoints are ranked numerically
 # if every value parses as a number, otherwise alphabetically.
+# A timepoint that came out of a numeric column reads as "1.0" everywhere it is used as a
+# label: figure titles, tab names, and the slugs of the saved figure files
+# ("..._1_0_vs_2_0_..."). Normalise whole numbers here as well as at the source
+# (bin/sc_report_samplesheet.py), because a bulk run uses the user's own samplesheet and
+# never passes through that script. Non-numeric labels ("Base", "Week4") are untouched.
+if timepoint_col in meta.columns:
+    def _tcrtk_tidy_timepoint(value):
+        if pd.isna(value):
+            return value
+        text = str(value).strip()
+        try:
+            number = float(text)
+        except ValueError:
+            return text
+        return str(int(number)) if number.is_integer() else text
+
+    meta[timepoint_col] = meta[timepoint_col].map(_tcrtk_tidy_timepoint)
+
 if timepoint_order_col not in meta.columns:
     unique_timepoints = meta[timepoint_col].dropna().unique().tolist()
     if timepoint_order:

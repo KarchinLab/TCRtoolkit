@@ -24,7 +24,8 @@ Inputs:
 Outputs (--outdir):
     sample_stats.csv        sample stats + diversity (num_clones, num_TCRs, clonality,
                             simpson_index[_corrected], shannon_entropy, inverse_simpson,
-                            gini_coefficient, hill_q0..q2) + clone_unit
+                            gini_coefficient, hill_q0..q2) + the same metrics rarefied to
+                            a common depth (rare_*) + clone_unit
     diversity_by_group.tsv  the same metrics on clones pooled per patient / condition /
                             timepoint / origin
     clone_size_bins.tsv     per sample x frequency bin: clones and TCRs (cells or templates)
@@ -54,6 +55,15 @@ DIVERSITY_COLS = ["num_clones", "num_TCRs", "simpson_index", "simpson_index_corr
                   "clonality", "shannon_entropy", "inverse_simpson", "gini_coefficient",
                   "hill_q0", "hill_q1", "hill_q2"]
 
+# Depth-normalised counterparts. Richness is the metric sequencing depth drives hardest -
+# in a 100-sample cohort the observed-richness/depth correlation routinely sits above 0.9 -
+# so a diversity comparison between samples sequenced to different depths is partly a
+# comparison of their library sizes. These columns answer "how diverse would this sample
+# look if every sample had been sampled to the same number of receptors?", which is the
+# comparison a reader of a figure assumes they are being shown.
+RAREFIED_COLS = ["rare_depth", "rare_richness", "rare_shannon_entropy", "rare_clonality",
+                 "rare_inverse_simpson", "rare_hill_q1", "rare_hill_q2", "rarefied"]
+
 
 def diversity(counts):
     """Diversity of one repertoire from its clone counts (definitions as in sample_calc)."""
@@ -82,6 +92,107 @@ def diversity(counts):
         "hill_q1": np.exp(h_nat),
         "hill_q2": 1.0 / sum_p2,
     }
+
+
+def expected_richness(counts, depth):
+    """Hurlbert's expected number of distinct clones in a random sample of `depth`
+    receptors drawn without replacement.
+
+        E[S_d] = sum_i ( 1 - C(N - n_i, d) / C(N, d) )
+
+    Analytic, so no Monte-Carlo noise and no reproducibility question - the same counts
+    always give the same number. Evaluated through log-gamma because C(N, d) overflows
+    at the depths a 10x library reaches."""
+    from scipy.special import gammaln
+
+    c = np.asarray(counts, dtype=float)
+    c = c[c > 0]
+    total = c.sum()
+    if len(c) == 0 or depth <= 0:
+        return np.nan
+    if depth >= total:
+        return float(len(c))
+    # log C(N - n_i, d) - log C(N, d), clipped where N - n_i < d (that clone is certain
+    # to be drawn, so its term contributes 1).
+    rest = total - c
+    with np.errstate(invalid="ignore"):
+        log_ratio = ((gammaln(rest + 1) - gammaln(rest - depth + 1))
+                     - (gammaln(total + 1) - gammaln(total - depth + 1)))
+    p_absent = np.where(rest < depth, 0.0, np.exp(log_ratio))
+    return float(np.sum(1.0 - p_absent))
+
+
+def rarefied_diversity(counts, depth, reps=20, seed=0):
+    """Diversity at a common sampling depth.
+
+    Richness comes from the analytic expectation above. The abundance-weighted metrics
+    (Shannon, Simpson, Hill) have no closed form under sampling without replacement, so
+    they are averaged over `reps` multivariate-hypergeometric subsamples. 20 is enough
+    for the third decimal on repertoires of this size and costs little; the seed is
+    fixed so a re-run reproduces the table exactly.
+
+    A sample shallower than `depth` is not subsampled: its observed values are returned
+    with rarefied=False, so it is still in the table but can be excluded from a
+    depth-controlled comparison."""
+    c = np.asarray(counts, dtype=float)
+    c = c[c > 0]
+    total = int(c.sum())
+    if len(c) == 0:
+        return {k: np.nan for k in RAREFIED_COLS} | {"rare_depth": depth, "rarefied": False}
+
+    if total <= depth:
+        observed = diversity(c)
+        return {
+            "rare_depth": depth,
+            "rare_richness": float(observed["num_clones"]),
+            "rare_shannon_entropy": observed["shannon_entropy"],
+            "rare_clonality": observed["clonality"],
+            "rare_inverse_simpson": observed["inverse_simpson"],
+            "rare_hill_q1": observed["hill_q1"],
+            "rare_hill_q2": observed["hill_q2"],
+            "rarefied": False,
+        }
+
+    rng = np.random.default_rng(seed)
+    counts_int = np.rint(c).astype(np.int64)
+    shannon, inv_simpson, clonality = [], [], []
+    for _ in range(reps):
+        drawn = rng.multivariate_hypergeometric(counts_int, depth)
+        drawn = drawn[drawn > 0]
+        if len(drawn) == 0:
+            continue
+        p = drawn / drawn.sum()
+        h = -np.sum(p * np.log(p))
+        shannon.append(h)
+        inv_simpson.append(1.0 / np.sum(p ** 2))
+        clonality.append(1 - (h / np.log(2)) / np.log2(len(drawn)) if len(drawn) > 1 else np.nan)
+
+    mean_h = float(np.mean(shannon)) if shannon else np.nan
+    return {
+        "rare_depth": depth,
+        "rare_richness": expected_richness(c, depth),
+        "rare_shannon_entropy": mean_h,
+        "rare_clonality": float(np.nanmean(clonality)) if clonality else np.nan,
+        "rare_inverse_simpson": float(np.mean(inv_simpson)) if inv_simpson else np.nan,
+        "rare_hill_q1": float(np.exp(mean_h)) if shannon else np.nan,
+        "rare_hill_q2": float(np.mean(inv_simpson)) if inv_simpson else np.nan,
+        "rarefied": True,
+    }
+
+
+def choose_depth(totals, requested=0, floor=100):
+    """The depth to rarefy to.
+
+    Rarefying to the smallest library in the cohort throws away most of the data when one
+    sample is tiny, so the default is the 10th percentile of library sizes (never below
+    `floor`): deep samples are subsampled, and the handful shallower than that are
+    reported unrarefied and flagged. An explicit --rarefaction-depth overrides it."""
+    totals = np.asarray([t for t in totals if t > 0], dtype=float)
+    if len(totals) == 0:
+        return 0
+    if requested and requested > 0:
+        return int(requested)
+    return int(max(floor, np.floor(np.percentile(totals, 10))))
 
 
 def load_clones(path):
@@ -167,6 +278,11 @@ def main():
     ap.add_argument("--clones", required=True)
     ap.add_argument("--sample-stats", default=None)
     ap.add_argument("--samplesheet", default=None)
+    ap.add_argument("--rarefaction-depth", type=int, default=0,
+                    help="Receptors to rarefy every sample to (0 = the cohort's 10th "
+                         "percentile library size, never below 100).")
+    ap.add_argument("--rarefaction-reps", type=int, default=20,
+                    help="Subsamples averaged for the abundance-weighted rarefied metrics.")
     ap.add_argument("--bin-breaks", default="0;1e-4;0.001;0.01;0.1;1.0")
     ap.add_argument("--bin-labels", default="Rare;Small;Medium;Large;Hyperexpanded")
     ap.add_argument("--outdir", default=".")
@@ -193,13 +309,28 @@ def main():
     print(f"[repertoire_metrics] {len(samples)} samples, {len(clones)} sample-clone rows, unit={unit}")
 
     # ── Per-sample diversity → sample_stats.csv ─────────────────────────────
-    div = pd.DataFrame([{"sample": s, **diversity(g["count"])}
-                        for s, g in clones.groupby("sample")])
+    # Observed diversity, and the same metrics at a common sampling depth. Observed
+    # richness tracks library size closely enough that a "diversity by patient" figure
+    # drawn on it is partly a figure of who was sequenced deepest; the rare_* columns
+    # are the depth-controlled comparison to read beside it.
+    per_sample = {s: g["count"] for s, g in clones.groupby("sample")}
+    depth = choose_depth([float(np.asarray(c, dtype=float).sum()) for c in per_sample.values()],
+                         requested=args.rarefaction_depth)
+    div = pd.DataFrame([
+        {"sample": s, **diversity(c),
+         **rarefied_diversity(c, depth, reps=args.rarefaction_reps)}
+        for s, c in per_sample.items()
+    ])
+    n_rarefied = int(div["rarefied"].sum()) if "rarefied" in div else 0
+    print(f"[repertoire_metrics] rarefaction depth {depth} {unit}: "
+          f"{n_rarefied} of {len(div)} samples subsampled, "
+          f"{len(div) - n_rarefied} below depth (reported unrarefied, rarefied=False)")
     div["clone_unit"] = unit
     if stats is not None:
         rest = [c for c in stats.columns if c != "sample"]
         merged = stats.merge(div, on="sample", how="left")
-        merged = merged[["sample"] + DIVERSITY_COLS[:5] + rest + DIVERSITY_COLS[5:] + ["clone_unit"]]
+        merged = merged[["sample"] + DIVERSITY_COLS[:5] + rest + DIVERSITY_COLS[5:]
+                        + RAREFIED_COLS + ["clone_unit"]]
     else:
         merged = div
     merged.sort_values("sample").to_csv(out("sample_stats.csv"), index=False)

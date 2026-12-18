@@ -95,7 +95,13 @@ def _violin_with_heatmap_dropdown(pat_df, title_prefix, value_col, trace_name, a
     if len(origins) == 0:
         return
     elif len(origins) == 1:
-        _violin_with_heatmap_figure(pat_df, alias_col, value_col, f"{title_prefix} ({origins[0]})", trace_name, axis_label, name_prefix)
+        # A single compartment is not a distinction worth putting in the title, and when
+        # the sample sheet has no compartment column every sample is labelled "unknown" -
+        # which then rides into the title and into the saved file name
+        # ("distance_distribution_dfci3_unknown") as though it meant something.
+        only = str(origins[0])
+        suffix = "" if only.strip().lower() in {"unknown", "na", "none", ""} else f" ({only})"
+        _violin_with_heatmap_figure(pat_df, alias_col, value_col, f"{title_prefix}{suffix}", trace_name, axis_label, name_prefix)
         return
 
     processed_origins = []

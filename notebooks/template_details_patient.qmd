@@ -99,6 +99,8 @@ together) by sequence similarity: **GIANA**, **GLIPH2** and **TCRdist3**. Their 
 then compared and reconciled into **consensus clusters**, which on single-cell VDJ+GEX data
 also draw on **CoNGA**. Each method is shown in turn, then the comparison and the consensus.
 
+{{< include ./_stats_labels.qmd >}}
+
 {{< include ./template_giana.qmd >}}
 
 {{< include ./template_gliph.qmd >}}

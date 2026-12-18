@@ -1,0 +1,275 @@
+```{python}
+#| label: stats-labels-helpers
+#| include: false
+
+# Shared by template_qc.qmd and template_discovery_brief.qmd. Three jobs, all of which
+# were previously done ad hoc (or not at all) at each of the ~13 places that draw a
+# "metric by group" figure:
+#
+#   1. tcrtk_pretty  - turn a dataframe column name into a figure title. Titles like
+#                      "shannon_entropy by timepoint_order" are internal column names
+#                      leaking into a report a reader is meant to cite.
+#   2. tcrtk_informative_groups - drop grouping columns that cannot produce a comparison.
+#                      A column with one level (every sample "TCR", every sample
+#                      "CORE_001") or no values at all still produced a full figure,
+#                      identical to its neighbours and carrying no information.
+#   3. tcrtk_group_stats / tcrtk_annotate_significance - an omnibus Kruskal-Wallis over
+#                      all groups, then pairwise Mann-Whitney corrected for multiple
+#                      testing. The pairwise brackets were previously drawn on raw
+#                      p-values: six metrics x six pairs x several groupings is well
+#                      over a hundred tests per report, so uncorrected stars overstate
+#                      the evidence.
+
+from itertools import combinations as _tcrtk_combinations
+
+import numpy as _tcrtk_np
+from scipy.stats import kruskal as _tcrtk_kruskal, mannwhitneyu as _tcrtk_mwu
+
+try:
+    from statsmodels.stats.multitest import multipletests as _tcrtk_multipletests
+except ImportError:  # statsmodels absent: fall back to Holm, computed here.
+    _tcrtk_multipletests = None
+
+
+# Column and metric names as a reader should see them. Anything not listed falls through
+# to a generic tidy-up, so a new metric never renders as a raw identifier.
+TCRTK_LABELS = {
+    "shannon_entropy": "Shannon entropy",
+    "inverse_simpson": "Inverse Simpson index",
+    "simpson_index": "Simpson index",
+    "simpson_index_corrected": "Simpson index (corrected)",
+    "gini_coefficient": "Gini coefficient",
+    "hill_q0": "Hill q=0 (richness)",
+    "hill_q1": "Hill q=1 (exp. Shannon)",
+    "hill_q2": "Hill q=2 (inverse Simpson)",
+    "rare_richness": "Richness (rarefied to common depth)",
+    "rare_shannon_entropy": "Shannon entropy (rarefied)",
+    "rare_clonality": "Clonality (rarefied)",
+    "rare_inverse_simpson": "Inverse Simpson (rarefied)",
+    "rare_hill_q1": "Hill q=1 (rarefied)",
+    "rare_hill_q2": "Hill q=2 (rarefied)",
+    "rare_depth": "Rarefaction depth",
+    "num_clones": "Unique clones",
+    "num_TCRs": "Receptor count",
+    "clonality": "Clonality",
+    "mean_len": "Mean CDR3 length",
+    "pgen": "Generation probability",
+    "log10_pgen": "log10 generation probability",
+    "patient": "Patient",
+    "patient_id": "Patient",
+    "timepoint": "Timepoint",
+    "timepoint_order": "Timepoint",
+    "timepoint_rank": "Timepoint",
+    "origin": "Compartment",
+    "phenotype": "Phenotype",
+    "condition": "Condition",
+    "modality": "Modality",
+    "batch": "Batch",
+    "grouping": "Group",
+    "alias": "Sample",
+    "sample": "Sample",
+}
+
+
+def tcrtk_pretty(name, title_case=False):
+    """Column or metric name -> label. `title_case` capitalises the first letter, for
+    use at the start of a figure title."""
+    if name is None:
+        return ""
+    key = str(name).strip()
+    label = TCRTK_LABELS.get(key)
+    if label is None:
+        label = key.replace("_", " ").strip()
+        # Keep an all-caps gene-family style name (TRAV, TRBV, CDR3) as it is.
+        if not label.isupper():
+            label = label[:1].upper() + label[1:] if title_case else label
+    if title_case and label:
+        label = label[:1].upper() + label[1:]
+    return label
+
+
+def tcrtk_fig_title(metric, group_col, context=None):
+    """The one place a "<metric> by <group>" title is built, so every such figure in
+    every report reads the same way. `context` names the slice being plotted (a patient,
+    a compartment); without it, per-patient panels all share one title and a reader
+    cannot tell four figures apart."""
+    title = f"{tcrtk_pretty(metric, title_case=True)} by {tcrtk_pretty(group_col)}"
+    if context:
+        title += f" — {context}"
+    return title
+
+
+def tcrtk_informative_groups(df, cols, min_levels=2, min_per_level=1):
+    """Keep only grouping columns that can actually support a comparison: at least
+    `min_levels` distinct non-blank values, each seen on at least `min_per_level` rows.
+
+    A column that is blank for the whole cohort (condition, phenotype on many runs) or
+    constant across it (modality, batch on a single-assay run) is not a grouping - it is
+    a fact about the cohort, and plotting it produces a figure identical to its
+    neighbours."""
+    keep = []
+    for col in cols:
+        if col not in df.columns:
+            continue
+        values = df[col]
+        values = values[values.notna()]
+        if values.dtype == object:
+            values = values[values.astype(str).str.strip() != ""]
+        if values.empty:
+            continue
+        counts = values.value_counts()
+        counts = counts[counts >= min_per_level]
+        if len(counts) >= min_levels:
+            keep.append(col)
+    return keep
+
+
+def tcrtk_constant_groups(df, cols):
+    """The mirror of tcrtk_informative_groups: columns dropped, and why. Reports state
+    this once instead of silently omitting the figures."""
+    dropped = {}
+    for col in cols:
+        if col not in df.columns:
+            continue
+        values = df[col]
+        values = values[values.notna()]
+        if values.dtype == object:
+            values = values[values.astype(str).str.strip() != ""]
+        if values.empty:
+            dropped[col] = "not recorded for any sample"
+        elif values.nunique() == 1:
+            dropped[col] = f"the same for every sample ({values.iloc[0]})"
+    return dropped
+
+
+def _tcrtk_adjust(pvals, method="fdr_bh"):
+    """BH-adjusted p-values; Holm by hand if statsmodels is unavailable."""
+    pvals = list(pvals)
+    if not pvals:
+        return []
+    if _tcrtk_multipletests is not None:
+        return list(_tcrtk_multipletests(pvals, method=method)[1])
+    order = sorted(range(len(pvals)), key=lambda i: pvals[i])
+    n = len(pvals)
+    out = [1.0] * n
+    running = 0.0
+    for rank, idx in enumerate(order):
+        adj = min(1.0, pvals[idx] * (n - rank))
+        running = max(running, adj)
+        out[idx] = running
+    return out
+
+
+def tcrtk_group_stats(data, x_col, y_col, categories=None, min_n=3):
+    """Omnibus Kruskal-Wallis across groups, then BH-corrected pairwise Mann-Whitney.
+
+    Returns a dict:
+      groups    [(category, n, median), ...] in plotting order
+      omnibus   {'H': float, 'p': float, 'k': int} or None when < 2 usable groups
+      pairs     [{'a','b','p','q','n_a','n_b','stars'}, ...] sorted by q
+
+    min_n is the smallest group that is tested at all; a Mann-Whitney on two samples
+    cannot reach p < 0.05 two-sided, so testing it only adds to the correction burden.
+    """
+    series = data[[x_col, y_col]].dropna()
+    if series.empty:
+        return {"groups": [], "omnibus": None, "pairs": []}
+
+    grouped = {str(k): v.astype(float).values for k, v in series.groupby(x_col)[y_col]}
+    if categories:
+        order = [str(c) for c in categories if str(c) in grouped]
+    else:
+        order = sorted(grouped)
+
+    groups = [(c, len(grouped[c]), float(_tcrtk_np.median(grouped[c]))) for c in order]
+    testable = [c for c in order if len(grouped[c]) >= min_n]
+
+    omnibus = None
+    if len(testable) >= 2:
+        try:
+            H, p = _tcrtk_kruskal(*[grouped[c] for c in testable])
+            # With no variation at all scipy returns nan rather than raising, and a nan
+            # compares false against every threshold, so it would print as "p = nan".
+            omnibus = None if _tcrtk_np.isnan(p) else {"H": float(H), "p": float(p), "k": len(testable)}
+        except ValueError:
+            omnibus = None  # every value identical
+
+    raw = []
+    for a, b in _tcrtk_combinations(testable, 2):
+        try:
+            _, p = _tcrtk_mwu(grouped[a], grouped[b], alternative="two-sided")
+        except ValueError:
+            continue
+        if _tcrtk_np.isnan(p):
+            continue
+        raw.append({"a": a, "b": b, "p": float(p),
+                    "n_a": len(grouped[a]), "n_b": len(grouped[b])})
+
+    for entry, q in zip(raw, _tcrtk_adjust([e["p"] for e in raw])):
+        entry["q"] = float(q)
+        entry["stars"] = ("***" if q < 0.001 else "**" if q < 0.01 else "*" if q < 0.05 else "")
+
+    raw.sort(key=lambda e: (e["q"], e["p"]))
+    return {"groups": groups, "omnibus": omnibus, "pairs": raw}
+
+
+def tcrtk_stats_subtitle(stats):
+    """One line under a figure title: the omnibus result and the group sizes, so a
+    reader can see at a glance whether a difference is supported and by how many
+    samples. Returns '' when there is nothing to test."""
+    if not stats or not stats["groups"]:
+        return ""
+    sizes = ", ".join(f"{c} n={n}" for c, n, _ in stats["groups"])
+    omnibus = stats.get("omnibus")
+    if omnibus is None:
+        # Either fewer than two groups reach min_n, or every value is identical, so
+        # there is nothing a rank test can distinguish. Say so rather than printing nan.
+        return f"<sub>{sizes} · not testable (too few samples per group, or no variation)</sub>"
+    p = omnibus["p"]
+    p_txt = "p < 0.001" if p < 0.001 else f"p = {p:.3g}"
+    return (f"<sub>Kruskal-Wallis across {omnibus['k']} groups: {p_txt}"
+            f" · {sizes} · pairwise Mann-Whitney, BH-corrected</sub>")
+
+
+def tcrtk_annotate_significance(fig, stats, data, y_col, categories, max_brackets=6):
+    """Draw significance brackets for the pairs that survive correction.
+
+    Only q < 0.05 pairs are drawn, strongest first, capped at `max_brackets` so a
+    many-group figure is not buried under its own annotations. Returns the number
+    drawn, which the caller adds to the figure height."""
+    if not stats or not stats["pairs"]:
+        return 0
+    significant = [e for e in stats["pairs"] if e["q"] < 0.05][:max_brackets]
+    if not significant:
+        return 0
+
+    values = data[y_col].dropna().astype(float)
+    if values.empty:
+        return 0
+    y_max, y_min = float(values.max()), float(values.min())
+    span = (y_max - y_min) or 1.0
+    base, step, lift = span * 0.08, span * 0.07, span * 0.015
+    cats = [str(c) for c in categories]
+
+    for i, entry in enumerate(significant):
+        y_bracket = y_max + base + i * step
+        for x_pos in (entry["a"], entry["b"]):
+            fig.add_shape(type="line", xref="x", yref="y",
+                          x0=x_pos, y0=y_bracket, x1=x_pos, y1=y_bracket - span * 0.0015,
+                          line=dict(color="#4a4a48", width=1.2))
+        fig.add_shape(type="line", xref="x", yref="y",
+                      x0=entry["a"], y0=y_bracket, x1=entry["b"], y1=y_bracket,
+                      line=dict(color="#4a4a48", width=1.2))
+        try:
+            x_center = (cats.index(entry["a"]) + cats.index(entry["b"])) / 2
+        except ValueError:
+            x_center = 0
+        q_txt = "q < 0.001" if entry["q"] < 0.001 else f"q = {entry['q']:.3g}"
+        fig.add_annotation(x=x_center, y=y_bracket + lift, showarrow=False,
+                           text=f"{entry['stars']}<br><sub>{q_txt}</sub>",
+                           font=dict(size=9, color="#4a4a48"))
+
+    fig.update_yaxes(range=[y_min - span * 0.05,
+                            y_max + base + len(significant) * step + span * 0.12])
+    return len(significant)
+```

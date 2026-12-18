@@ -25,7 +25,9 @@ process VDJ_QC {
 
     output:
         path("VDJ_QC_analysis.html"),               emit: report_html
-        path("VDJ_QC/tables/contigs_after_qc.tsv"), emit: contigs_after_qc
+        // .tsv or .tsv.gz: save_table_safe gzips tables above 250k rows, and every reader
+        // downstream (fread, pandas.read_csv) decompresses by extension.
+        path("VDJ_QC/tables/contigs_after_qc.tsv*"), emit: contigs_after_qc
         path("VDJ_QC/tables/*"),                    emit: tables
         path("VDJ_QC/figures/*"),                   emit: figures
 

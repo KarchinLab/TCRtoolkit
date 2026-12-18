@@ -297,7 +297,10 @@ save_rds_safe <- function(obj, filename) {
 
 safe_read_table <- function(path) {
   if (is.null(path) || is.na(path) || path == "" || !file.exists(path)) return(NULL)
-  ext <- tolower(tools::file_ext(path))
+  # Strip a .gz before looking at the extension: fread() decompresses on its own, but
+  # "contigs_after_qc.tsv.gz" has file_ext() "gz", which would drop a tab-separated
+  # table into the comma branch and let fread guess the separator.
+  ext <- tolower(tools::file_ext(sub("\\.gz$", "", path)))
   if (ext %in% c("tsv", "tab", "txt")) {
     fread(path, sep = "\t")
   } else {

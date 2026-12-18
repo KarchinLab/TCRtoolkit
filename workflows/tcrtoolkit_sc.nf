@@ -53,6 +53,7 @@ include { MERGE_VDJ_OBJECT }     from '../modules/bridges/merge_vdj_object.nf'
 include { SC_MARKER_EXPRESSION } from '../modules/bridges/sc_marker_expression.nf'
 include { RESULTS_EXPORT }       from '../modules/local/export_results.nf'
 include { TCR_TRACKING }         from '../modules/local/tcr_tracking.nf'
+include { PIPELINE_PROVENANCE }  from '../modules/local/provenance.nf'
 
 // ── Shared bulk-TCR analysis engine (main/local — unchanged behavior) ─────
 include { PSEUDOBULK_QC_SW }  from '../subworkflows/local/pseudobulk_qc.nf'
@@ -63,6 +64,36 @@ include { REPORT }            from '../subworkflows/local/report.nf'
 // Cirro's forms pass project_name as "" when the field is left empty, which overrides the
 // config default. An empty name would make every report look for its tables in "/<dir>".
 def projectName() { params.project_name?.toString()?.trim() ?: 'tcrtoolkit' }
+
+// Run identity for <outdir>/pipeline_info/run_metadata.yml. workflow.revision is the
+// branch or tag asked for and workflow.commitId is what that resolved to, so both are
+// recorded: only the commit identifies the code when the revision is a moving branch.
+def provenanceJson() {
+    def info = [
+        pipeline          : workflow.manifest.name ?: 'karchinlab/TCRtoolkit',
+        pipeline_version  : workflow.manifest.version ?: 'unspecified',
+        pipeline_revision : workflow.revision ?: 'local checkout',
+        git_commit        : workflow.commitId ?: 'not a git checkout',
+        script_id         : workflow.scriptId,
+        repository        : workflow.repository ?: 'local',
+        run_name          : workflow.runName,
+        session_id        : workflow.sessionId?.toString(),
+        nextflow_version  : workflow.nextflow.version?.toString(),
+        container_engine  : workflow.containerEngine ?: 'none',
+        container         : params.container,
+        sc_container      : params.sc_container,
+        profile           : workflow.profile,
+        command_line      : workflow.commandLine,
+        launch_dir        : workflow.launchDir?.toString(),
+        work_dir          : workflow.workDir?.toString(),
+        project_dir       : workflow.projectDir?.toString(),
+        user_name         : workflow.userName,
+        start_time        : workflow.start?.toString(),
+        resumed           : workflow.resume
+    ]
+    return groovy.json.JsonOutput.toJson(info)
+}
+
 
 
 // A workflow-local `def enabled = { x -> ... }` closure isn't visible from
@@ -84,17 +115,26 @@ def resultsInputs(ch) {
 // Pull a named file out of a module's collected tables/ channel, falling back to NO_FILE
 // so a route where that module did not run still supplies something the report can read
 // as "absent" (0 bytes).
+// Large VDJ_QC tables are published gzipped (save_table_safe writes <name>.tsv.gz above
+// 250k rows); callers still name them plainly, and every reader downstream - fread(),
+// pandas.read_csv() - decompresses by extension, so either file satisfies the request.
 def pickFile(ch, fname, nofile) {
-    ch.flatten().filter { it.name == fname }.first().ifEmpty(nofile)
+    ch.flatten().filter { it.name == fname || it.name == "${fname}.gz" }.first().ifEmpty(nofile)
 }
 
 // Same with a second source. concat() preserves order, so .first() deterministically
 // prefers the primary file and falls back otherwise - unlike mix(), which would race.
 def pickFileOr(ch, fname, alt, nofile) {
-    ch.flatten().filter { it.name == fname }.concat(alt).first().ifEmpty(nofile)
+    ch.flatten().filter { it.name == fname || it.name == "${fname}.gz" }.concat(alt).first().ifEmpty(nofile)
 }
 
 workflow TCRTOOLKIT_SC {
+
+    // ── Run provenance (always, both routes) ──────────────────────────────
+    // Pipeline revision, resolved params and container tool versions to
+    // <outdir>/pipeline_info/. A results set that cannot say which code and which
+    // package versions produced it cannot be written up.
+    PIPELINE_PROVENANCE(channel.value(provenanceJson()))
 
     def nofile  = file("${projectDir}/assets/NO_FILE")
 

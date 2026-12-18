@@ -138,6 +138,8 @@ if alias_col not in meta.columns:
 
 {{< include ./_timepoint_order.qmd >}}
 
+{{< include ./_stats_labels.qmd >}}
+
 ```{python}
 #| output: asis
 #| echo: false
@@ -154,8 +156,15 @@ if os.path.isfile(_inc_path) and os.path.getsize(_inc_path) > 0:
         print(f"{len(_rm)} sample(s) were removed before the analyses below and are not in any "
               "result. The QC & Run Info report (*Samples removed from the analysis*) lists each "
               "one with its reason.\n")
+        # A table, not a comma-run inside a paragraph: on a 100-sample cohort this printed
+        # 57 sample names inline, which no reader can scan and no reviewer can cite. One
+        # row per removal stage, names in a scrollable cell.
+        print("| Removed at | n | Samples |")
+        print("|---|---:|---|")
         for _stage, _g in _rm.groupby('removed_at', sort=False):
-            print(f"- **{_stage}** ({len(_g)}): {', '.join(_g['sample'].astype(str))}")
+            _names = ", ".join(sorted(_g['sample'].astype(str)))
+            print(f"| {_stage} | {len(_g)} | "
+                  f"<div style=\"max-height:7em;overflow-y:auto\">{_names}</div> |")
         print("\n:::\n")
 ```
 
@@ -210,12 +219,16 @@ exclude_cols = ['sample', 'file', 'clonality', 'counts', 'total_counts',
 
 # 2. Define Groups for "All Samples" Tab (Exclude timepoint/order)
 exclude_from_all_samples = [timepoint_col, timepoint_order_col, 'protocol_day', alias_col]
-group_opts_all = [
+group_candidates = [
     col for col in df.columns
     if col not in exclude_cols
     and col not in exclude_from_all_samples
     and col in meta.columns and df[col].nunique() < 35
 ]
+# A column with one level, or none, gives a figure identical to its neighbours and no
+# comparison at all (see _stats_labels.qmd). The QC report names the dropped columns and
+# why; here they are simply not plotted, since the Brief is the short read.
+group_opts_all = tcrtk_informative_groups(df, group_candidates)
 
 # 3. Define Groups for "By Patient" Tab (Only timepoint)
 group_opts_patient = [timepoint_col] if timepoint_col in df.columns else []
@@ -223,7 +236,7 @@ group_opts_patient = [timepoint_col] if timepoint_col in df.columns else []
 unique_patients = sorted(df[subject_col].dropna().unique().tolist())
 
 # --- 1. DEFINE PLOTTING FUNCTION ---
-def create_clonality_plot(data, group_col, custom_order=None, plot_type="box"):
+def create_clonality_plot(data, group_col, custom_order=None, plot_type="box", context=None):
     if data.empty or data[group_col].dropna().empty:
         return
 
@@ -243,7 +256,7 @@ def create_clonality_plot(data, group_col, custom_order=None, plot_type="box"):
             hover_data=['alias'],
             category_orders={group_col: unique_cats},
             height=480,
-            title=f"TCR Clonality by {group_col}"
+            title=tcrtk_fig_title("TCR clonality", group_col, context)
         )
         # Same look as the other box plots (Master Summary and report sections): the report
         # theme's palette, every sample drawn as a jittered point over its box.
@@ -266,7 +279,7 @@ def create_clonality_plot(data, group_col, custom_order=None, plot_type="box"):
             color_discrete_sequence=["#2c7fb8"],
             hover_data=['alias'],
             height=440,
-            title=f"TCR Clonality by {group_col}"
+            title=tcrtk_fig_title("TCR clonality", group_col, context)
         )
 
         fig.add_trace(go.Scatter(
@@ -396,7 +409,7 @@ if len(unique_patients) <= 10:
     print("## All Samples\n")
     print(":::: {.panel-tabset}\n")
     for group in group_opts_all:
-        print(f"### {group}\n")
+        print(f"### {tcrtk_pretty(group, title_case=True)}\n")
         create_clonality_plot(df, group)
         print("\n")
     if cohort_col:
@@ -435,7 +448,8 @@ if len(unique_patients) <= 10:
                                 pat_tps,
                                 key=lambda x: time_order_map.get(x, 999)
                             )
-                        create_clonality_plot(origin_df, group, custom_order, plot_type="line")
+                        create_clonality_plot(origin_df, group, custom_order, plot_type="line",
+                                              context=f"{pat} \u00b7 {origin}")
                     else:
                         print(f"No data for {group} in {origin}, patient {pat}.")
                     print("\n")
@@ -452,7 +466,7 @@ if len(unique_patients) <= 10:
                             pat_tps,
                             key=lambda x: time_order_map.get(x, 999)
                         )
-                    create_clonality_plot(pat_df, group, custom_order, plot_type="line")
+                    create_clonality_plot(pat_df, group, custom_order, plot_type="line", context=pat)
                 else:
                     print(f"No data for {group} in patient {pat}.")
                 print("\n")
@@ -464,7 +478,7 @@ else:
     # --- STANDARD VIEW (>10 Patients) ---
     print("::: {.panel-tabset}\n")
     for group in group_opts_all:
-        print(f"## {group}\n")
+        print(f"## {tcrtk_pretty(group, title_case=True)}\n")
         create_clonality_plot(df, group)
         print("\n")
     if cohort_col:
@@ -1295,7 +1309,9 @@ for subject, subj_df in clonotypes_df.groupby(subject_col):
                     'freq_t1_plot': f"Frequency at {t1} (log)",
                     'freq_t2_plot': f"Frequency at {t2} (log)"
                 },
-                title=f"Clonal Frequency: {t1} vs {t2} ({subject} - {origin})",
+                title=("Clonal frequency: {} vs {} \u2014 {}".format(t1, t2, subject)
+                       + ("" if len(origins) == 1 or str(origin).strip().lower() in
+                          {"unknown", "na", "none", ""} else f" \u00b7 {origin}")),
                 opacity=0.8
             )
             
@@ -1819,10 +1835,13 @@ for pat in patients:
 
     # Format layout globally
     fig.update_layout(
+        # Titled, and titled per patient: untitled figures save as "NNN_figure" and the
+        # four patients' panels are then indistinguishable in figures/ and in index.tsv.
+        title=f"Antigen specificity of the repertoire over time (VDJdb) \u2014 {pat}",
         barmode='stack',
-        boxmode='group', 
-        height=550,
-        margin=dict(b=100),
+        boxmode='group',
+        height=580,
+        margin=dict(t=70, b=100),
         legend=dict(orientation="h", yanchor="bottom", y=-0.25, xanchor="center", x=0.5),
         plot_bgcolor='white',
         paper_bgcolor='white'

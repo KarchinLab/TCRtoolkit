@@ -101,7 +101,6 @@ params:
 ---
 
 
-##SETUP
 ```{r}
 #| label: setup
 suppressPackageStartupMessages({
@@ -225,12 +224,35 @@ save_plot_safe <- function(plot_obj, filename,
 
 save_table_safe <- function(df, filename) {
   if (!isTRUE(params$save_tables)) return(invisible(NULL))
-  fwrite(df, file.path(params$outdir, params$tables_dir, filename), sep = "\t")
+  # Round the doubles on the way out. A retention of 0.929242513211979 printed to 15
+  # significant figures in a published table claims a precision the measurement does not
+  # have, and it reads as machine output rather than a result. signif() rather than
+  # round() so small-magnitude columns (generation probabilities, q-values) keep their
+  # meaningful digits; whole numbers stored as doubles are left exactly as they are.
+  num <- vapply(df, function(x) is.double(x) && !inherits(x, "Date"), logical(1))
+  if (any(num)) {
+    df <- as.data.frame(df)
+    for (cl in names(df)[num]) {
+      v <- df[[cl]]
+      finite <- v[is.finite(v)]
+      if (length(finite) && !all(finite == trunc(finite))) df[[cl]] <- signif(v, 6)
+    }
+  }
+  # Gzip the per-contig dumps. On a 103-sample run these three tables alone were 814 MB
+  # of uncompressed text - 58% of the whole result set - and nothing reads them as plain
+  # text: fread() and pandas.read_csv() both decompress by extension. Smaller tables stay
+  # plain so they can still be opened with head/cut/Excel without a step.
+  path <- file.path(params$outdir, params$tables_dir, filename)
+  if (nrow(df) >= 250000 && grepl("\\.tsv$", filename)) path <- paste0(path, ".gz")
+  fwrite(df, path, sep = "\t")
 }
 
 safe_read_table <- function(path) {
   if (is.null(path) || is.na(path) || path == "" || !file.exists(path)) return(NULL)
-  ext <- tolower(tools::file_ext(path))
+  # Strip a .gz before looking at the extension: fread() decompresses on its own, but
+  # "contigs_after_qc.tsv.gz" has file_ext() "gz", which would drop a tab-separated
+  # table into the comma branch and let fread guess the separator.
+  ext <- tolower(tools::file_ext(sub("\\.gz$", "", path)))
   if (ext %in% c("tsv", "tab", "txt")) {
     fread(path, sep = "\t")
   } else {
@@ -522,7 +544,6 @@ save_heatmap_safe <- function(ht, filename, width, height, dpi = params$figure_d
 
 ```
 
-#read input
 ```{r}
 #| label: read-inputs
 
@@ -573,7 +594,6 @@ if ((is.null(metadata_tbl) || nrow(metadata_tbl) == 0) &&
 
 ```
 
-##load files VDJ
 ```{r}
 #| label: load-vdj
 vdj_list <- lapply(seq_len(nrow(sample_sheet)), function(i) {
@@ -593,7 +613,6 @@ metrics_all <- if (length(metrics_list) > 0) {
 }
 ```
 
-## validate-standardize
 ```{r}
 #| label: validate-and-standardize
 need_cols <- c("barcode", "chain", "cdr3", "productive")
@@ -618,7 +637,6 @@ contigs_all_pre <- contigs_all_pre %>%
   )
 ```
 
-##merge-optional-metadata
 ```{r}
 #| label: merge-optional-metadata
 
@@ -745,9 +763,9 @@ if (any(!is.na(ss_meta[, -1]))) {
 }
 ```
 
-# metadata-debug
 ```{r}
 #| label: metadata-debug
+#| include: false
 cat("\n===== DEBUG MERGED METADATA =====\n")
 print(
   contigs_all_pre %>%
@@ -770,7 +788,6 @@ print(
 )
 ```
 
-##chain mode
 ```{r}
 #| label: chain-mode
 detected_chain_mode <- infer_chain_mode(contigs_all_pre$chain)
@@ -779,7 +796,6 @@ effective_chain_mode <- if (params$chain_mode == "auto") detected_chain_mode els
 contigs_all_pre <- filter_chain_mode(contigs_all_pre, "chain", params$chain_mode)
 ```
 
-##QC-filtering
 ```{r}
 #| label: qc-filtering
 contigs_all_pre <- contigs_all_pre %>%
@@ -911,7 +927,6 @@ qc_filter_attrition <- bind_rows(attrition_log) %>%
 ```
 
 
-## removed-contigs
 ```{r}
 #| label: removed-contigs
 key_cols <- intersect(
@@ -931,7 +946,6 @@ if (length(key_cols) == 0) {
 ```
 
 
-## QC-Summary before-after
 ```{r}
 #| label: qc-summary-before-after
 qc_summary <- contigs_all_pre %>%
@@ -963,7 +977,6 @@ qc_retention <- before_df %>%
   arrange(desc(contigs_before))
 ```
 
-### Pairing Summary
 ```{r}
 #| label: pairing-summary
 pairing_all <- contigs_all_post %>%
@@ -1023,7 +1036,6 @@ pairing_all <- contigs_all_post %>%
 
 
 
-##CDR3 lengths
 ```{r}
 #| label: cdr3-lengths
 cdr3_len_all <- contigs_all_post %>%
@@ -1041,7 +1053,6 @@ cdr3_len_all <- contigs_all_post %>%
 ```
 
 
-##vj-usage
 ```{r}
 #| label: vj-usage-and-clone-rank
 v_usage <- NULL
@@ -1096,7 +1107,6 @@ if (isTRUE(params$show_clone_rank_plot)) {
 }
 ```
 
-##Compact Summary
 ```{r}
 #| label: compact-sample-summary
 pairing_rates <- pairing_all %>%
@@ -1128,7 +1138,6 @@ sample_qc <- pairing_all %>%
 ```
 
 
-## Optional metadata summaries
 ```{r}
 #| label: metadata-panels
 show_patient <- isTRUE(params$show_patient_panels) && any(!is.na(sample_qc$patient_id))
@@ -1139,7 +1148,6 @@ show_timepoint <- isTRUE(params$show_timepoint_panels) &&
   dplyr::n_distinct(na.omit(sample_qc$timepoint)) >= 2
 ```
 
-##save outputs
 ```{r}
 #| label: save-tables
 save_table_safe(sample_sheet, "sample_sheet_resolved.tsv")
@@ -1288,7 +1296,6 @@ save_table_safe(overview_tbl, "vdj_qc_overview_metrics.tsv")
 #   kable_styling(full_width = FALSE, bootstrap_options = c("striped","hover","condensed"))
 ```
 
-##sample-level Summary
 ```{r}
 #| label: sample-summary-table
 #| results: asis
@@ -2494,15 +2501,39 @@ if (show_patient) {
 # condition / timepoint, so a sample with any of those blank silently disappears from them -
 # and a blank patient_id or timepoint also removes the sample from the patient-level and
 # longitudinal analyses further down the pipeline. Name those samples here instead.
-meta_cols <- intersect(c("patient_id", "condition", "timepoint"), names(sample_qc))
+all_meta_cols <- intersect(c("patient_id", "condition", "timepoint"), names(sample_qc))
 is_blank <- function(x) is.na(x) | trimws(as.character(x)) == ""
 
-if (length(meta_cols) > 0) {
+if (length(all_meta_cols) > 0) {
   meta_tbl <- sample_qc %>%
-    select(sample, all_of(meta_cols)) %>%
+    select(sample, all_of(all_meta_cols)) %>%
     distinct() %>%
     arrange(sample)
-  gaps <- meta_tbl %>% filter(if_any(all_of(meta_cols), is_blank))
+
+  # A column blank for EVERY sample is not a per-sample gap - it is a field the sample
+  # sheet never carried. Listing it per row buries the real gaps: on a cohort with no
+  # condition column, every one of 103 samples was flagged, 42 of them solely for that.
+  # State it once, and keep the table for the samples that are genuinely incomplete.
+  absent_cols <- all_meta_cols[vapply(all_meta_cols, function(cl) all(is_blank(meta_tbl[[cl]])),
+                                      logical(1))]
+  meta_cols <- setdiff(all_meta_cols, absent_cols)
+
+  if (length(absent_cols) > 0) {
+    cat(sprintf(
+      "\n::: {.callout-note}\n## Metadata not supplied for this cohort\n\n`%s` %s blank for all %s samples, so the summaries grouped by %s are not shown, and %s is not counted as a per-sample gap below. Fill the column in the sample sheet and re-run to get those comparisons.\n:::\n\n",
+      paste(absent_cols, collapse = "`, `"),
+      if (length(absent_cols) > 1) "are" else "is",
+      comma(nrow(meta_tbl)),
+      if (length(absent_cols) > 1) "them" else "it",
+      if (length(absent_cols) > 1) "their absence" else "its absence"
+    ))
+  }
+
+  gaps <- if (length(meta_cols) > 0) {
+    meta_tbl %>% select(sample, all_of(meta_cols)) %>% filter(if_any(all_of(meta_cols), is_blank))
+  } else {
+    meta_tbl[0, "sample", drop = FALSE]
+  }
 
   if (nrow(gaps) > 0) {
     miss <- vapply(meta_cols, function(cl) is_blank(gaps[[cl]]), logical(nrow(gaps)))
@@ -2545,8 +2576,9 @@ if (length(meta_cols) > 0) {
         escape = FALSE
       )
     )
-  } else {
-    cat("\nEvery sample carries the patient, condition and timepoint metadata the summaries group by - none are excluded.\n\n")
+  } else if (length(meta_cols) > 0) {
+    cat(sprintf("\nEvery sample carries the %s the summaries group by - none are excluded for missing metadata.\n\n",
+                paste(meta_cols, collapse = " / ")))
   }
 }
 
@@ -2702,7 +2734,7 @@ if (nrow(warn_tbl) == 0) {
 }
 ```
 
-## session info
+## Session info
 ```{r}
 #| label: session-info
 writeLines(capture.output(sessionInfo()), file.path(params$outdir, "sessionInfo.vdj_qc.txt"))

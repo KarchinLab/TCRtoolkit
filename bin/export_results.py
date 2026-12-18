@@ -225,8 +225,13 @@ def build_cells(a):
 README = """# TCRtoolkit results tables
 
 Written by RESULTS_EXPORT on every run, with or without the report notebooks
-(`--run_reports false`). Each report figure is a view of one of these tables; the reports'
-own per-figure TSVs are not written by default (`--write_figure_tables true` restores them).
+(`--run_reports false`). Each report figure is a view of one of these tables; with
+`--write_figure_tables true` each figure's own data is also written beside it as
+`<figure>.tsv`, in every report.
+
+How the run was produced - pipeline revision and commit, every resolved parameter, and the
+tool versions found in the container - is in `pipeline_info/` (`run_metadata.yml`,
+`run_params.yml`, `software_versions.yml`). Cite the commit, not the container tag.
 
 | Table | One row per | Present |
 |---|---|---|
@@ -238,6 +243,16 @@ own per-figure TSVs are not written by default (`--write_figure_tables true` res
 (compartment), then the repertoire metrics of `sample_stats.csv`: `num_clones`, `num_TCRs`,
 `clonality`, `shannon_entropy`, `simpson_index(_corrected)`, `inverse_simpson`,
 `gini_coefficient`, `hill_q0/q1/q2`, productive / convergent counts, `clone_unit`.
+
+Each of those is an *observed* value, and observed richness in particular rises with
+sequencing depth on its own, so a comparison between samples of different depth is partly a
+comparison of library sizes. The depth-normalised counterparts are alongside them:
+`rare_depth` (the common depth every sample was held to), `rare_richness` (Hurlbert's
+expected clones at that depth, computed analytically), `rare_shannon_entropy`,
+`rare_clonality`, `rare_inverse_simpson`, `rare_hill_q1/q2` (each averaged over 20
+subsamples), and `rarefied` - FALSE for a sample that holds fewer receptors than
+`rare_depth`, whose observed values are carried over unchanged. Use the `rare_*` columns for
+any comparison across samples; keep the observed ones for describing a single sample.
 
 **clones.tsv.gz**: one TCRbeta clonotype (`junction_aa` + `v_call` + `j_call`) in one sample:
 `count` (cells, templates or reads), `frequency` (of the sample), sample metadata, `v_gene`,

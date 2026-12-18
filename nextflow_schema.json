@@ -722,7 +722,7 @@
     "write_figure_tables": {
       "type": "boolean",
       "default": false,
-      "description": "Also write each Master Summary figure's data as its own TSV (redundant with results/)."
+      "description": "Also write every report figure's own data as a TSV beside it (the same numbers are in results/)."
     },
     "tcrdist_max_patient_clones": {
       "type": "integer",

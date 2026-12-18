@@ -218,7 +218,24 @@ Every figure in this report is a view of one of the run's core tables, written t
 `clones.tsv.gz`, `clone_tests.tsv.gz`, `sample_overlap.tsv` and, with single-cell data,
 `cells.tsv.gz` and `marker_expression.tsv`. `results/README.md` lists their columns and the
 table behind each figure. With `--write_figure_tables true` each figure's own data is also
-written to `Master_Summary_Report/tables/`.
+written beside the figure, in every report, as `<figure>.tsv`.
+
+## How to cite this run {#sec-provenance}
+
+`pipeline_info/` holds what a methods section needs, written on every run:
+
+| File | What it records |
+|---|---|
+| `run_metadata.yml` | pipeline version, git commit, container, Nextflow version, profile and the exact command line |
+| `run_params.yml` | every resolved parameter, including the defaults never typed on the command line: the QC filters, the TCRdist radius, the pseudobulk gate, the consensus support rule |
+| `software_versions.yml` | the version of every tool, Python package and R package **as found in the running container**, not as requested in `env.yml` |
+| `execution_report_*.html`, `execution_trace_*.txt`, `execution_timeline_*.html`, `execution_dag_*.html` | Nextflow's own record of what ran, for how long, and on what |
+
+Cite `pipeline_revision` together with `git_commit`: a container tag such as `:main` is
+mutable and does not identify the code that produced a result. `software_versions.yml` is
+interrogated from the container rather than read from `env.yml` because unpinned transitive
+dependencies resolve at image build time, so two runs of one pipeline revision can differ in
+the packages they actually used.
 
 ```{r}
 #| label: written-tables

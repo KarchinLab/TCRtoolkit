@@ -83,6 +83,22 @@ def main():
     out["alias"] = alias.where(out["phenotype"] == "", alias + "__" + out["phenotype"])
     out["origin"] = out["origin"].where(out["origin"] != "", "unknown")
 
+    # A timepoint read out of a numeric column arrives as "1.0", and from here on it is a
+    # label: it reaches figure titles ("Clonal frequency: 1.0 vs 2.0"), tab names and the
+    # slugs of saved files ("..._1_0_vs_2_0..."). Render a whole number as a whole number.
+    # Anything non-numeric ("Base", "Week4") is left exactly as given.
+    def _tidy_timepoint(value):
+        text = str(value).strip()
+        if text == "":
+            return text
+        try:
+            number = float(text)
+        except ValueError:
+            return text
+        return str(int(number)) if number.is_integer() else text
+
+    out["timepoint"] = out["timepoint"].map(_tidy_timepoint)
+
     # Extra user columns ride along (they become groupable metadata in the notebooks).
     if ss is not None:
         skip = {"path", "file"} | {c for cands in sources.values() for c in cands}

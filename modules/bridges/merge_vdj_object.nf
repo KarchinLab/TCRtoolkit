@@ -24,8 +24,11 @@ process MERGE_VDJ_OBJECT {
     publishDir "${params.outdir}/bridge/merged_vdj_object", mode: 'copy', overwrite: true
 
     input:
-      path contigs_pre,   stageAs: 'contigs_before_qc.tsv'
-      path contigs_post,  stageAs: 'contigs_after_qc.tsv'
+      // No stageAs: VDJ_QC publishes these gzipped above 250k rows, and renaming a
+      // .tsv.gz to .tsv would hide the compression from fread(), which detects it from
+      // the extension. The script uses the staged names directly.
+      path contigs_pre
+      path contigs_post
       // Staged rather than called from ${projectDir}/bin so its contents join the task
       // hash; otherwise editing the script leaves -resume reusing the previous output.
       path merge_script,  stageAs: 'merge_vdj_object.R'
@@ -43,9 +46,10 @@ process MERGE_VDJ_OBJECT {
     """
     # Each stage is independent: a failure on one must not cost the other, and a 0-byte
     # NO_FILE placeholder (either table absent) is skipped rather than treated as data.
-    # stage:file pairs - the staged names are VDJ_QC's own (before/after), while the
-    # output prefix is pre/post, so they must be mapped explicitly rather than derived.
-    for pair in "pre:contigs_before_qc.tsv" "post:contigs_after_qc.tsv"; do
+    # stage:file pairs - the staged names are VDJ_QC's own (before/after, and .tsv or
+    # .tsv.gz depending on size), while the output prefix is pre/post, so they must be
+    # mapped explicitly rather than derived.
+    for pair in "pre:${contigs_pre}" "post:${contigs_post}"; do
         stage="\${pair%%:*}"
         f="\${pair##*:}"
         if [ ! -s "\$f" ]; then

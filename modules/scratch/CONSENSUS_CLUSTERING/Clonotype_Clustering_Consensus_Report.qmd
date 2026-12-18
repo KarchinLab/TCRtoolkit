@@ -133,15 +133,22 @@ params:
   report_label: "Clonotype Clustering Consensus"
 ---
 
-###############################################################################
-# Integrates clonotype clustering results from GLIPH2, TCRdist3, and GIANA into a unified comparison framework within the TCR–GEX Seurat object.
-# Quantifies overlap across methods and derives a consensus clonotype cluster assignment using configurable multi-method support rules.
-# Supports flexible operation when all three methods are available or when only a subset of methods could be run.
-# Generates publication-quality visualizations of method overlap, consensus cluster structure, and cluster distribution across cell states and samples.
-# Exports an updated Seurat object and downstream-ready tables for final repertoire analysis and reporting.
-###############################################################################
+## What this module does
 
-# setup
+::: {.callout-note}
+Each sequence-similarity method (GIANA, GLIPH2, TCRdist3, and CoNGA on the VDJ+GEX route)
+defines "similar receptors" differently, so each returns a different set of clusters. This
+module combines them: two clonotypes are linked when at least `consensus_min_methods`
+methods place them in the same cluster, and each connected group of linked clonotypes
+becomes one consensus cluster. A cluster that independent definitions of similarity agree
+on is much less likely to be any single method's artefact, so these are the strongest
+candidates for receptors that share a specificity.
+
+The module quantifies how far the methods overlap, derives the consensus assignment,
+operates on whatever subset of methods actually ran, and exports the updated object and
+the downstream tables.
+:::
+
 ```{r}
 #| label: setup
 suppressPackageStartupMessages({
@@ -326,7 +333,6 @@ first_existing_col <- function(df, preferred, candidates = character()) {
 
 ```
 
-# Input Loading
 ```{r}
 #| label: read-inputs
 # The Seurat object is optional. Without one (bulk data, or the single-cell VDJ-only
@@ -357,7 +363,6 @@ if (!has_seurat && !"cell_id" %in% colnames(export_cells_main)) {
 }
 ```
 
-# Resolve Columns
 ```{r}
 #| label: resolve-columns
 md <- if (has_seurat) normalize_colnames(seu@meta.data) else
@@ -435,7 +440,6 @@ print(list(
 
 ```
 
-# Ensure Embedding
 ```{r}
 #| label: ensure-embedding
 reduction_to_use <- params$reduction_use
@@ -456,9 +460,6 @@ if (!(reduction_to_use %in% names(seu@reductions))) {
 }
 ```
 
-# Build Export table
-```{r}
-# Build Export table
 ```{r}
 #| label: build-export
 embed_df <- if (has_seurat) {
@@ -644,7 +645,6 @@ save_table_safe(export_cells, "consensus_export_cells.tsv")
 
 ```
 
-# Method presence and Overlap
 ```{r}
 #| label: method-presence
 export_cells <- export_cells %>%
@@ -677,7 +677,6 @@ pairwise_overlap_tbl <- tibble(
 save_table_safe(pairwise_overlap_tbl, "pairwise_method_overlap.tsv")
 ```
 
-# Build consensus labels
 
 GIANA, GLIPH2 and TCRdist3 (and, on the single-cell VDJ+GEX route, CoNGA hit clusters) each
 cluster clonotypes with their own labels, so the labels themselves are never compared across
@@ -812,7 +811,6 @@ save_table_safe(consensus_map, "consensus_cluster_map.tsv")
 save_table_safe(export_cells, "consensus_export_cells.tsv")
 ```
 
-# Merge consensus back into Seurat
 ```{r}
 #| label: merge-consensus-into-seurat
 if (has_seurat) {
@@ -832,7 +830,6 @@ save_rds_safe(seu, "seurat_with_consensus_clonotype_clusters.rds")
 }
 ```
 
-# Summary Tables
 ```{r}
 #| label: summary-tables
 summary_rollup <- tibble(
@@ -935,7 +932,6 @@ consensus_sample_tbl <- export_cells %>%
 save_table_safe(consensus_sample_tbl, "consensus_cluster_sample_composition.tsv")
 ```
 
-# Method Overlap matrix
 ```{r}
 #| label: overlap-matrix
 
@@ -954,14 +950,16 @@ colnames(overlap_matrix) <- names(method_flags)
 save_table_safe(as.data.frame(overlap_matrix) %>% tibble::rownames_to_column("method"), "method_overlap_matrix.tsv")
 ```
 
-# Report Overview
+# Overview
 ```{r}
 #| label: overview
 kable(summary_rollup, caption = "High-level overview of consensus clonotype clustering.") %>%
   kable_styling(full_width = FALSE, bootstrap_options = c("striped", "hover", "condensed"))
 ```
 
-# Method Presence Plots
+# Method presence and overlap
+
+## Cells covered by each method
 ```{r}
 #| label: method-presence-plot
 if (isTRUE(params$show_method_presence_barplot)) {
@@ -983,7 +981,7 @@ if (isTRUE(params$show_method_presence_barplot)) {
 }
 ```
 
-# method-overlap-heatmap
+## Agreement between methods
 ```{r}
 #| label: method-overlap-heatmap
 #| fig-width: 7
@@ -1038,7 +1036,9 @@ if (isTRUE(params$show_method_overlap_heatmap)) {
 }
 ```
 
-# Consensus UMAP and cluster sizes
+# Consensus clusters
+
+## Cluster map and sizes
 ```{r}
 #| label: consensus-cluster-plots
 #| fig-width: 12
@@ -1105,7 +1105,7 @@ if (isTRUE(params$show_consensus_size_barplot) && nrow(consensus_cluster_summary
 
 ```
 
-## Method cluster count comparison
+## Clusters found by each method
 ```{r}
 #| label: method-cluster-count-plot
 if (isTRUE(params$show_method_cluster_count_barplot)) {
@@ -1139,7 +1139,7 @@ if (isTRUE(params$show_method_cluster_count_barplot)) {
 }
 ```
 
-# Consensus heatmaps
+## Consensus clusters by cell state
 ```{r}
 #| label: consensus-annotation-heatmap
 if (isTRUE(params$show_consensus_annotation_heatmap) && nrow(consensus_annotation_tbl) > 0) {
@@ -1183,7 +1183,7 @@ if (isTRUE(params$show_consensus_annotation_heatmap) && nrow(consensus_annotatio
 
 ```
 
-# consensus-sample-heatmap
+## Consensus clusters across samples
 ```{r}
 #| label: consensus-sample-heatmap
 if (isTRUE(params$show_consensus_sample_heatmap) && nrow(consensus_sample_tbl) > 0) {
@@ -1284,7 +1284,8 @@ if (isTRUE(params$show_fraction_by_patient) && any(!is.na(export_cells$patient))
 }
 ```
 
-# Summary tables display
+# Summary tables
+
 ```{r}
 #| label: summary-tables-display
 if (isTRUE(params$show_summary_tables)) {
@@ -1341,7 +1342,7 @@ if (nrow(warn_tbl) == 0) {
 }
 ```
 
-# session info
+# Session info
 ```{r}
 #| label: session-info
 writeLines(capture.output(sessionInfo()), file.path(params$outdir, "sessionInfo.consensus_clustering.txt"))

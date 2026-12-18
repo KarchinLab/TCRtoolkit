@@ -71,6 +71,11 @@ process RENDER_NOTEBOOK {
         --to html
     # SVG + PNG copies of the figures the notebook saved (skipped without kaleido)
     if [ -d figures ]; then tcrtk_export_figures.py figures || true; fi
+    # --write_figure_tables: each figure's own data as a TSV beside it, so a figure can
+    # travel with its source data. Off by default - the numbers are already in results/.
+    if [ -d figures ] && [ "${params.write_figure_tables ? 'true' : 'false'}" = "true" ]; then
+      tcrtk_figure_tables.py figures || true
+    fi
     ${flatten_cmd}
     """
 

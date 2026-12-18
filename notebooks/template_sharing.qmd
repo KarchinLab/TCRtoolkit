@@ -157,6 +157,7 @@ for phenotype in pivoted_data.columns:
 
 # --- 6. Customize the Plot Layout ---
 fig.update_layout(
+    title='Public TCRs by number of patients sharing them',
     barmode='stack',
     xaxis_title='Number of Patients Sharing TCR',
     yaxis_title='Number of Unique TCRs (log scale)',

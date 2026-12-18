@@ -38,6 +38,12 @@ Each step also carries the matching section of the **Discovery Brief**. Those fi
 rendered by the report notebooks, so their saved copies sit with the Brief in
 `report/template_discovery_brief/figures/` rather than with this report's own.
 
+Two figure series therefore run through this document, numbered separately so that
+neither renumbers when the other changes. **Figure W1, W2, …** are this walkthrough's own
+figures, saved under `report/master_summary/…/figures/report/`. **Figure 1, 2, …** come
+from the Discovery Brief sections spliced in beneath each step, and are saved with the
+Brief.
+
 ```{r}
 #| label: pipeline-route
 #| output: asis
@@ -122,7 +128,7 @@ outputs_tbl(
   list("VDJ_QC/figures/", "Every figure of that report, saved as PNG and SVG, plus <code>figures/report/</code> with the interactive copies."),
   list("VDJ_QC/tables/qc_filter_attrition.tsv", "Cells and contigs remaining after each filter, in order: which filter removed what."),
   list("VDJ_QC/tables/pairing_status_all.tsv", "One row per cell: chains, CDR3s, V/J genes, clonotype and pairing status."),
-  list("VDJ_QC/tables/contigs_after_qc.tsv", "Every contig that passed, with its sequence regions."))
+  list("VDJ_QC/tables/contigs_after_qc.tsv.gz", "Every contig that passed, with its sequence regions (gzipped: the per-contig tables are the largest output of the run)."))
 ```
 
 ```{r}
@@ -275,8 +281,12 @@ if (have(smp_stats) && all(c("clonality", "num_TCRs") %in% names(smp_stats))) {
         yaxis = list(title = "Clonality", rangemode = "tozero"))
     emit_widget(figcap(pconf(p), "W2", "Clonality against sampling depth",
       sprintf("One point per sample. Clonality rises on its own when a sample is shallow, so a point high on the LEFT is concentrated because few receptors were recovered, not because a clone expanded. Spearman correlation here is %.2f: %s", rho,
+              # Three bands, not two: 0.47 was being reported as "weak", which a reader
+              # checking the number would not accept, and which understates a correlation
+              # that still explains a fifth of the variance.
               if (is.na(rho)) "not estimable."
-              else if (abs(rho) > 0.5) "strong, so read clonality differences in this cohort against depth before calling them biological."
+              else if (abs(rho) > 0.7) "strong, so read clonality differences in this cohort against depth before calling them biological, and prefer the depth-normalised (rarefied) metrics in the QC report."
+              else if (abs(rho) > 0.3) "moderate, so depth explains part of the spread: check a difference against the rarefied metrics in the QC report before calling it biological."
               else "weak, so the clonality differences in this cohort are not simply depth.")))
   }
 }

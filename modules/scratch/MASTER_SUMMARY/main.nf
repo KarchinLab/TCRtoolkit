@@ -120,7 +120,14 @@ process MASTER_SUMMARY {
       quarto render SC_GEX_Report.qmd "\${common[@]}" -P outdir="SC_GEX_Report"
     fi
 
-    # SVG + PNG copies of the saved interactive figures (skipped without kaleido)
+    # SVG + PNG copies of the saved interactive figures (skipped without kaleido).
+    # The script now leaves a _static_export.log beside the figures either way: this runs
+    # with `|| true`, and the Master Summary shipped seven .json figures with no SVG/PNG
+    # and nothing in the published results to say why.
     tcrtk_export_figures.py Master_Summary_Report/figures/report SC_GEX_Report/figures/report || true
+
+    if [ "${params.write_figure_tables ? 'true' : 'false'}" = "true" ]; then
+      tcrtk_figure_tables.py Master_Summary_Report/figures/report SC_GEX_Report/figures/report || true
+    fi
     """
 }
