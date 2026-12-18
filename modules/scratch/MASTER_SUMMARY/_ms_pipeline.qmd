@@ -246,6 +246,42 @@ signal from the other direction. Convergent recombination — different nucleoti
 encoding one CDR3 amino acid sequence — is evidence of antigen-driven selection, because
 independent rearrangements converged on the same receptor.
 
+```{r}
+#| label: step-sample-clonality-depth
+#| output: asis
+# The confound the text above warns about, drawn: clonality against how many receptors the
+# sample actually holds. A point high on the left is clonal only because it is shallow.
+if (have(smp_stats) && all(c("clonality", "num_TCRs") %in% names(smp_stats))) {
+  d <- data.frame(sample = as.character(smp_stats$sample),
+                  depth = suppressWarnings(as.numeric(smp_stats$num_TCRs)),
+                  clon  = suppressWarnings(as.numeric(smp_stats$clonality)),
+                  clones = suppressWarnings(as.numeric(smp_stats$num_clones)))
+  d <- d[is.finite(d$depth) & is.finite(d$clon) & d$depth > 0, , drop = FALSE]
+  if (nrow(d) >= 3) {
+    rho <- suppressWarnings(stats::cor(log10(d$depth), d$clon, method = "spearman"))
+    p <- plot_ly(d, x = ~depth, y = ~clon, type = "scatter", mode = "markers",
+                 marker = list(size = 11, color = pal[1],
+                               line = list(color = "white", width = 1)),
+                 text = ~sprintf("<b>%s</b><br>%s receptors<br>%s clones<br>clonality %.3f",
+                                 sample, scales::comma(depth), scales::comma(clones), clon),
+                 hovertemplate = "%{text}<extra></extra>") %>%
+      plotly::layout(
+        title = ttl("Clonality against sampling depth"),
+        height = 430, margin = list(t = 70, l = 70),
+        # Without an explicit format a log axis labels its minor ticks with bare mantissas
+        # ("6 7 8 9 1000 2 3"), which reads as nonsense.
+        xaxis = list(title = "Receptors in the sample (log scale)", type = "log",
+                     tickformat = ",d", ticks = "outside"),
+        yaxis = list(title = "Clonality", rangemode = "tozero"))
+    emit_widget(figcap(pconf(p), "W2", "Clonality against sampling depth",
+      sprintf("One point per sample. Clonality rises on its own when a sample is shallow, so a point high on the LEFT is concentrated because few receptors were recovered, not because a clone expanded. Spearman correlation here is %.2f: %s", rho,
+              if (is.na(rho)) "not estimable."
+              else if (abs(rho) > 0.5) "strong, so read clonality differences in this cohort against depth before calling them biological."
+              else "weak, so the clonality differences in this cohort are not simply depth.")))
+  }
+}
+```
+
 {{< include ./_brief_clonality.md >}}
 
 ```{r}
