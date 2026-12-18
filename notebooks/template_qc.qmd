@@ -553,7 +553,9 @@ for col in group_opts:
         fig_mean.add_trace(_go.Scatter(
             x=list(d['q']) + list(d['q'])[::-1], y=list(d['hi']) + list(d['lo'])[::-1],
             fill='toself', fillcolor=f'rgba({rgb[0]},{rgb[1]},{rgb[2]},0.18)',
-            line=dict(width=0), hoverinfo='skip', showlegend=False))
+            # mode must be set: plotly defaults a short trace to lines+markers, which would
+            # scatter stray points along the band's edge.
+            mode='lines', line=dict(width=0), hoverinfo='skip', showlegend=False))
         fig_mean.add_trace(_go.Scatter(
             x=d['q'], y=d['mean'], mode='lines+markers', name=str(c),
             line=dict(color=color_map[c], width=2.5), marker=dict(size=8),
@@ -567,7 +569,9 @@ for col in group_opts:
         xaxis=dict(tickmode='array', tickvals=[0, 1, 2],
                    ticktext=['q=0 (Richness)', 'q=1 (Shannon)', 'q=2 (Simpson)'],
                    title='Sensitivity (q)'),
-        yaxis=dict(title='Effective clones (log scale)', type='log', range=plotly_yrange),
+        # Without a tick format a log axis labels its minor ticks with bare mantissas.
+        yaxis=dict(title='Effective clones (log scale)', type='log', range=plotly_yrange,
+                   tickformat=',d'),
         legend=dict(title=col))
     rt_show(fig_mean)
 
