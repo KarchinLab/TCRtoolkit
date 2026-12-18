@@ -70,7 +70,7 @@ import re as _re
 
 RT_FIG_DIR = "figures"
 _os.makedirs(RT_FIG_DIR, exist_ok=True)
-_rt_fig_state = {"n": 0, "seen": set()}
+_rt_fig_state = {"n": 0, "seen": set(), "slugs": {}}
 _RT_KALEIDO = _ilu.find_spec("kaleido") is not None
 _RT_INDEX = _os.path.join(RT_FIG_DIR, "index.tsv")
 
@@ -102,7 +102,12 @@ def _rt_slug(text, default="figure"):
     # Only the first line: a "<br>subtitle" would otherwise run into the file name.
     t = _re.sub(r"<[^>]+>", " ", _re.sub(r"<br.*$", "", str(text or ""), flags=_re.S))
     t = _re.sub(r"[^A-Za-z0-9]+", "_", t).strip("_").lower()
-    return (t[:60].rstrip("_")) or default
+    t = (t[:60].rstrip("_")) or default
+    # Two figures can carry the same title (one per tab, say); number the repeats so the
+    # file names say which is which.
+    n = _rt_fig_state["slugs"].get(t, 0) + 1
+    _rt_fig_state["slugs"][t] = n
+    return f"{t}_{n}" if n > 1 else t
 
 
 def _rt_index(n, title, files, kind):

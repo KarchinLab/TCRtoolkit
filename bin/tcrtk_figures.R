@@ -27,6 +27,7 @@ TCRTK_FONT <- "Arial, Helvetica, sans-serif"
 .tcrtk$n <- 0L
 .tcrtk$seen <- character(0)
 .tcrtk$gg_interactive <- FALSE
+.tcrtk$slugs <- list()
 
 # House defaults, merged into the BUILT layout only where the figure has not set a value.
 # (A plotly `template` would be the natural tool, but plotly's R layer flattens it into an
@@ -74,7 +75,13 @@ tcrtk_apply_theme <- function(b) {
   x <- gsub("<[^>]+>", " ", x)
   x <- tolower(gsub("^_+|_+$", "", gsub("[^A-Za-z0-9]+", "_", x)))
   x <- substr(x, 1, 60)
-  if (!nzchar(x)) default else sub("_+$", "", x)
+  x <- if (!nzchar(x)) default else sub("_+$", "", x)
+  # One chunk can draw several plots under the same label (TCRi draws four boxplot panels
+  # from one chunk). The numeric prefix keeps the files distinct, but the names would not
+  # say which is which, so repeats are numbered.
+  n <- (.tcrtk$slugs[[x]] %|tk|% 0) + 1
+  .tcrtk$slugs[[x]] <- n
+  if (n > 1) paste0(x, "_", n) else x
 }
 
 .tcrtk_index <- function(n, title, files, kind) {
