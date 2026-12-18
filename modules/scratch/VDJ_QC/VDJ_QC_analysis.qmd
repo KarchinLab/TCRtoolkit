@@ -376,8 +376,8 @@ metric_card <- function(title, value, subtitle = NULL, color = "#eef5f3") {
 }
 
 
-scroll_kable <- function(df, caption = NULL, height = "360px", font_size = 11) {
-  kableExtra::kbl(df, caption = caption) %>%
+scroll_kable <- function(df, caption = NULL, height = "360px", font_size = 11, escape = TRUE) {
+  kableExtra::kbl(df, caption = caption, escape = escape) %>%
     kableExtra::kable_styling(
       full_width = FALSE,
       bootstrap_options = c("striped","hover","condensed"),
@@ -2331,31 +2331,48 @@ if (nrow(clone_rank_tbl_plot) > 0) {
     arrange(sample, rank) %>%
     left_join(samp_patient, by = "sample")
   rank_samples <- natural_order(rank_pts$sample)
-  base_col <- hex_alpha("#2a78d6", 0.45)
+  rank_pat <- samp_patient$patient[match(rank_samples, samp_patient$sample)]
+  pats <- natural_order(setdiff(rank_pat, "No patient_id"))
+  # One colour per patient, used by "All samples", by the highlight buttons and by the static
+  # version below, so a line keeps the same colour in every view. More patients than the
+  # categorical palette holds would mean recycling hues (two patients the same colour), so in
+  # that case fall back to one blue and let the highlight menu do the separating.
+  by_patient <- length(pats) > 0 && length(pats) <= length(VDJ_CAT)
+  pat_cols <- if (by_patient) {
+    c(setNames(VDJ_CAT[seq_along(pats)], pats), "No patient_id" = "#9b9a95")
+  } else {
+    setNames(rep("#2a78d6", length(pats) + 1), c(pats, "No patient_id"))
+  }
+  trace_col <- unname(pat_cols[rank_pat])
+  base_cols <- vapply(trace_col, hex_alpha, character(1), a = 0.55, USE.NAMES = FALSE)
 
   fig_rank <- plot_ly()
-  for (s in rank_samples) {
+  shown <- character(0)
+  for (i in seq_along(rank_samples)) {
+    s <- rank_samples[i]
+    p <- rank_pat[i]
     d <- rank_pts %>% filter(sample == s)
     fig_rank <- fig_rank %>%
       add_trace(data = d, x = ~rank, y = ~n_cells, type = "scatter", mode = "lines",
-                name = s, showlegend = FALSE, line = list(color = base_col, width = 1.3),
+                name = p, legendgroup = p, showlegend = by_patient && !(p %in% shown),
+                line = list(color = base_cols[i], width = 1.3),
                 text = sprintf("<b>%s</b><br>Patient: %s<br>Clone rank %s: %s cells",
                                s, d$patient, comma(d$rank), comma(d$n_cells)),
                 hoverinfo = "text")
+    shown <- c(shown, p)
   }
-  rank_pat <- samp_patient$patient[match(rank_samples, samp_patient$sample)]
-  pats <- natural_order(setdiff(rank_pat, "No patient_id"))
   rank_menu <- NULL
   if (length(pats) > 0) {
     hl <- function(p) {
       on <- rank_pat == p
-      list(list(`line.color` = as.list(ifelse(on, "#eb6834", hex_alpha("#9b9a95", 0.25))),
+      # A highlighted line keeps its own patient colour - the one it has in "All samples".
+      list(list(`line.color` = as.list(ifelse(on, trace_col, hex_alpha("#9b9a95", 0.25))),
                 `line.width` = as.list(ifelse(on, 2.2, 1))),
            as.list(seq_along(rank_samples) - 1))
     }
     btns <- c(
       list(list(method = "restyle", label = "All samples",
-                args = list(list(`line.color` = as.list(rep(base_col, length(rank_samples))),
+                args = list(list(`line.color` = as.list(base_cols),
                                  `line.width` = as.list(rep(1.3, length(rank_samples)))),
                             as.list(seq_along(rank_samples) - 1)))),
       lapply(pats, function(p) list(method = "restyle", label = paste("Highlight", p), args = hl(p)))
@@ -2378,10 +2395,8 @@ if (nrow(clone_rank_tbl_plot) > 0) {
 
   # Static version (Master Summary embeds clone_rank_abundance.png): no per-sample legend,
   # coloured by patient when there are few enough patients to tell apart.
-  n_pat <- length(pats)
   rank_static <- rank_pts %>% mutate(patient = factor(patient, levels = c(pats, "No patient_id")))
-  if (n_pat >= 1 && n_pat <= length(VDJ_CAT)) {
-    pat_cols <- c(setNames(VDJ_CAT[seq_len(n_pat)], pats), "No patient_id" = "#9b9a95")
+  if (by_patient) {
     p_clone_rank <- ggplot(rank_static, aes(rank, n_cells, group = sample, colour = patient)) +
       geom_line(linewidth = 0.4, alpha = 0.7) +
       scale_colour_manual(values = pat_cols, name = "Patient", drop = TRUE)
@@ -2411,6 +2426,8 @@ if (!is.null(fig_rank)) fig_rank
 
 ::: {.callout-note}
 These summaries are shown only when patient, condition, or timepoint metadata are available.
+A sample missing one of those fields cannot appear in the matching summary; the samples that
+is true of, and what it costs each one, are listed under the tables.
 :::
 
 ```{r}
@@ -2465,6 +2482,72 @@ if (show_patient) {
   save_plot_safe(p_patient, glue("retention_by_patient.{params$figure_format}"))
 
   save_table_safe(patient_tbl, "patient_level_vdj_qc_summary.tsv")
+}
+
+```
+
+```{r}
+#| label: metadata-missing
+#| results: asis
+
+# Which samples the summaries above leave out, and why. The tables are grouped by patient /
+# condition / timepoint, so a sample with any of those blank silently disappears from them -
+# and a blank patient_id or timepoint also removes the sample from the patient-level and
+# longitudinal analyses further down the pipeline. Name those samples here instead.
+meta_cols <- intersect(c("patient_id", "condition", "timepoint"), names(sample_qc))
+is_blank <- function(x) is.na(x) | trimws(as.character(x)) == ""
+
+if (length(meta_cols) > 0) {
+  meta_tbl <- sample_qc %>%
+    select(sample, all_of(meta_cols)) %>%
+    distinct() %>%
+    arrange(sample)
+  gaps <- meta_tbl %>% filter(if_any(all_of(meta_cols), is_blank))
+
+  if (nrow(gaps) > 0) {
+    miss <- vapply(meta_cols, function(cl) is_blank(gaps[[cl]]), logical(nrow(gaps)))
+    miss <- matrix(miss, nrow = nrow(gaps), dimnames = list(NULL, meta_cols))
+    consequence <- function(f) {
+      if ("patient_id" %in% f) {
+        "pools with no patient, so it is dropped before the patient-level and longitudinal analyses"
+      } else if ("timepoint" %in% f) {
+        "sits on no timeline, so it is left out of the longitudinal comparisons"
+      } else {
+        "is left out of the condition summaries"
+      }
+    }
+    reason <- vapply(seq_len(nrow(gaps)), function(i) {
+      f <- meta_cols[miss[i, ]]
+      paste0(paste(f, collapse = " and "), if (length(f) > 1) " blank" else " blank",
+             " - ", consequence(f))
+    }, character(1))
+
+    gaps_out <- gaps %>% mutate(reason = reason)
+    save_table_safe(gaps_out, "samples_missing_metadata.tsv")
+
+    shown <- gaps_out
+    for (cl in meta_cols) {
+      shown[[cl]] <- ifelse(
+        is_blank(gaps[[cl]]),
+        kableExtra::cell_spec("missing", background = "#fdece4", color = "#b03a1a", bold = TRUE),
+        kableExtra::cell_spec(as.character(gaps[[cl]]), background = "transparent")
+      )
+    }
+    cat(sprintf(
+      "\n**%s of %s samples are missing metadata the summaries above group by.** The blank fields are highlighted; `samples_missing_metadata.tsv` has the same rows.\n\n",
+      comma(nrow(gaps)), comma(nrow(meta_tbl))
+    ))
+    print(
+      scroll_kable(
+        shown,
+        caption = "Samples missing patient, condition or timepoint metadata, and what each one is excluded from.",
+        height = "320px",
+        escape = FALSE
+      )
+    )
+  } else {
+    cat("\nEvery sample carries the patient, condition and timepoint metadata the summaries group by - none are excluded.\n\n")
+  }
 }
 
 ```
