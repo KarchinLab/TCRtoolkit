@@ -58,8 +58,13 @@ workflow REPORT {
 
     main:
     def notebooks_dir = file(params.template_qc).parent
-    // Shared look: _report_style.qmd includes the CSS and plot theme partials.
-    def style_files = ['_report_css.qmd', '_report_theme.qmd'].collect { f -> file("${notebooks_dir}/${f}") }
+    // Shared partials staged beside every rendered notebook:
+    //   _report_css / _report_theme - what _report_style.qmd itself includes, and
+    //   _stats_labels - the reader-facing metric labels and the group-comparison
+    //   helpers (Kruskal-Wallis + BH) that every report {{< include >}}s.
+    // A notebook that includes none of them is unaffected by the extra staged file.
+    def style_files = ['_report_css.qmd', '_report_theme.qmd', '_stats_labels.qmd']
+        .collect { f -> file("${notebooks_dir}/${f}") }
 
     // Quarto includes are static, so the SC section is always included: with SC data the
     // real partial is staged alongside the bundle tables it reads; on the bulk route an
