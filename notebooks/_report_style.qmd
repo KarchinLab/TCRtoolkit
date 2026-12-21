@@ -15,4 +15,6 @@ button downloads a figure as an SVG. Every figure here is also saved beside this
 the order they appear.
 :::
 
+{{< include ./_figure_zoom.qmd >}}
+
 {{< include ./_report_theme.qmd >}}

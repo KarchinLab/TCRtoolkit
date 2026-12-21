@@ -58,13 +58,3 @@
     overflow-x: auto;
   }
 </style>
-
-```{r}
-#| label: tcrtk-figure-zoom
-#| results: asis
-#| echo: false
-# Adds an "Expand" button to every interactive figure (bin/tcrtk_figures.R). Plotly's own
-# modebar zooms inside the figure's box; this makes the box itself fill the screen, which
-# is what a dense network or a wide heatmap needs. No-op if the helper is unavailable.
-if (exists("tcrtk_zoom_html")) cat(tcrtk_zoom_html())
-```
