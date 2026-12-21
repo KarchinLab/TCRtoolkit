@@ -76,14 +76,6 @@ params:
 
 {{< include ./_ms_setup.qmd >}}
 
-::: {.callout-tip appearance="simple"}
-**All figures in this report are interactive.** Hover a point or bar for exact values, drag
-to zoom, double-click to reset, and click legend entries to show or hide series; the camera
-button downloads a figure as an SVG. Tables are sortable and searchable, with adjustable page
-size. Every figure is also saved under `Master_Summary_Report/figures/report/`, interactive
-and as SVG + PNG for publication, listed in report order in that folder's `index.tsv`.
-:::
-
 The most relevant findings of the run. Run information and quality control are in the
 **QC & Run Info** report; every section in full is in the **Details** reports (sample,
 comparison and patient).

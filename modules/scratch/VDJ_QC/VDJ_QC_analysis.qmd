@@ -115,6 +115,8 @@ suppressPackageStartupMessages({
   library(glue)
   library(knitr)
   library(kableExtra)
+  # Tables: compact, sortable, searchable, and horizontally scrollable (see scroll_kable).
+  if (requireNamespace("reactable", quietly = TRUE)) library(reactable)
   library(ComplexHeatmap)
   library(circlize)
   library(patchwork)
@@ -398,14 +400,73 @@ metric_card <- function(title, value, subtitle = NULL, color = "#eef5f3") {
 }
 
 
+# Every table in this report. It was a kable in an 11px scroll box, which squeezed each
+# column to its share of the page width: a long sample name then wrapped over three lines
+# and the numbers beside it shrank to match. A reactable instead keeps one row per row at
+# a readable size, scrolls sideways for the columns that do not fit, and is sortable and
+# searchable. The kable path is kept for a container without reactable.
+#
+# Returns htmltools::HTML rather than the widget, so the existing `print(scroll_kable(...))`
+# call sites keep working inside their `results: asis` chunks: print() on an HTML object
+# writes the markup raw (knitr::asis_output has no print method and would come out quoted),
+# and the widget's JavaScript is registered with knitr here instead of being lost.
 scroll_kable <- function(df, caption = NULL, height = "360px", font_size = 11, escape = TRUE) {
-  kableExtra::kbl(df, caption = caption, escape = escape) %>%
-    kableExtra::kable_styling(
-      full_width = FALSE,
-      bootstrap_options = c("striped","hover","condensed"),
-      font_size = font_size
-    ) %>%
-    kableExtra::scroll_box(width = "100%", height = height)
+  df <- as.data.frame(df)
+
+  if (!requireNamespace("reactable", quietly = TRUE)) {
+    return(kableExtra::kbl(df, caption = caption, escape = escape) %>%
+             kableExtra::kable_styling(full_width = FALSE,
+                                       bootstrap_options = c("striped", "hover", "condensed"),
+                                       font_size = font_size) %>%
+             kableExtra::scroll_box(width = "100%", height = height))
+  }
+
+  # Width per column from the longest value it actually holds, so a sample-name column
+  # gets the room it needs and a count column does not take room it cannot use.
+  col_defs <- lapply(names(df), function(cl) {
+    v <- df[[cl]]
+    w <- suppressWarnings(max(c(nchar(cl), nchar(as.character(v))), na.rm = TRUE))
+    if (!is.finite(w)) w <- nchar(cl)
+    is_num <- is.numeric(v)
+    reactable::colDef(
+      minWidth = max(80, min(340, 9 * w + 24)),
+      align = if (is_num) "right" else "left",
+      # escape = FALSE marks the caller as passing HTML (the highlighted "missing" cells).
+      html = !escape && !is_num,
+      format = if (is_num && all(is.na(v) | v == round(v)))
+                 reactable::colFormat(digits = 0, separators = TRUE)
+               else if (is_num) reactable::colFormat(digits = 3) else NULL,
+      # The full value on hover, for anything still too long for its column.
+      cell = if (is_num || (!escape)) NULL else function(value)
+        htmltools::tags$span(title = as.character(value), as.character(value))
+    )
+  })
+  names(col_defs) <- names(df)
+
+  # Rows per page from the height the caller asked for, so a table keeps its old footprint.
+  px <- suppressWarnings(as.numeric(sub("px$", "", as.character(height))))
+  page_size <- if (is.finite(px)) max(5L, min(25L, as.integer((px - 90) / 38))) else 10L
+
+  w <- reactable::reactable(
+    df,
+    columns = col_defs,
+    searchable = nrow(df) > 10, sortable = TRUE, resizable = TRUE,
+    highlight = TRUE, compact = TRUE, striped = TRUE, bordered = FALSE, wrap = FALSE,
+    defaultPageSize = page_size, showPageSizeOptions = TRUE,
+    pageSizeOptions = c(5, 10, 25, 50, 100),
+    showPagination = nrow(df) > page_size,
+    defaultColDef = reactable::colDef(
+      headerStyle = list(background = "#f7f7f8", fontWeight = 600, whiteSpace = "nowrap")
+    ),
+    style = list(fontSize = "13px")
+  )
+
+  html <- knitr::knit_print(w)
+  knitr::knit_meta_add(attr(html, "knit_meta"))
+  cap <- if (!is.null(caption) && nzchar(caption))
+    sprintf("\n\n<p style=\"font-size:12px;color:#6b7c77;margin:0.35rem 0 0.6rem 0;\">%s</p>\n\n", caption)
+    else "\n\n"
+  htmltools::HTML(paste0("\n\n", html, cap))
 }
 
 save_widget_safe <- function(widget, filename) {
@@ -543,6 +604,17 @@ save_heatmap_safe <- function(ht, filename, width, height, dpi = params$figure_d
 }
 
 ```
+
+```{r}
+#| label: tcrtk-figure-zoom
+#| results: asis
+#| echo: false
+# Adds an "Expand" button to every interactive figure (bin/tcrtk_figures.R). Plotly's own
+# modebar zooms inside the figure's box; this makes the box itself fill the screen, which
+# is what a dense network or a wide heatmap needs. No-op if the helper is unavailable.
+if (exists("tcrtk_zoom_html")) cat(tcrtk_zoom_html())
+```
+
 
 ```{r}
 #| label: read-inputs
@@ -1857,8 +1929,37 @@ p_len_all <- ggplot(cdr3_len_all, aes(x = len, fill = chain_grp)) +
   ) +
   theme_scratch_pub(params$base_size)
 
-p_len_all
 save_plot_safe(p_len_all, glue("cdr3_length_hist_all.{params$figure_format}"))
+
+# Shown interactively, like every other figure in this report. One bar per integer length -
+# a CDR3 is a whole number of amino acids, so the 40 bins of the static version merged
+# neighbouring lengths - with the exact count per chain on hover and a clickable legend.
+len_counts <- cdr3_len_all %>%
+  count(chain_grp, len, name = "n") %>%
+  group_by(chain_grp) %>%
+  mutate(pct = n / sum(n)) %>%
+  ungroup()
+
+fig_len_all <- plot_ly()
+for (ch in intersect(names(CHAIN_COLS), unique(len_counts$chain_grp))) {
+  d <- len_counts %>% filter(chain_grp == ch)
+  fig_len_all <- fig_len_all %>%
+    add_bars(data = d, x = ~len, y = ~n, name = ch,
+             marker = list(color = hex_alpha(CHAIN_COLS[[ch]], 0.8),
+                           line = list(color = CHAIN_COLS[[ch]], width = 0.5)),
+             text = ~sprintf("<b>%s</b><br>%d aa<br>%s contigs (%s of all %s)",
+                             ch, len, comma(n), percent(pct, accuracy = 0.1), ch),
+             hovertemplate = "%{text}<extra></extra>")
+}
+fig_len_all %>%
+  vdj_ply("CDR3 length distribution", "vdj_qc_cdr3_length_all",
+          subtitle = "Post-QC, pooled across all samples · click a chain in the legend to show or hide it",
+          height = 460, barmode = "group", bargap = 0.15,
+          xaxis = list(title = "<b>CDR3 amino acid length</b>", dtick = 2,
+                       gridcolor = VDJ_GRID, zeroline = FALSE),
+          yaxis = list(title = "<b>Contigs</b>", gridcolor = VDJ_GRID, zeroline = FALSE),
+          legend = list(orientation = "h", x = 0, xanchor = "left", y = 1.02, yanchor = "bottom"),
+          margin = list(t = 90, l = 70, r = 20))
 ```
 
 #### CDR3 length distribution by sample
@@ -2063,6 +2164,28 @@ fig_cdr3
 ```
 
 #### Cohort-wide CDR3 length boxplot
+
+::: {.callout-note}
+## How to read this figure
+
+Each sample gets one box per chain: the box spans the middle half of its CDR3 lengths
+(25th to 75th percentile), the line inside is the median, and the whiskers reach the rest
+of the distribution. Hover a box for its exact numbers.
+
+**What it is for.** CDR3 length is set by V(D)J recombination, not by the experiment, so
+it should look the same in every sample of the same chain. A healthy human TRB repertoire
+centres on a median of about 14–15 amino acids and TRA about 13–14, and both are tight:
+nearly all the mass sits between 10 and 20.
+
+**What to look for.** Read across the samples, not down a single one. Every box sitting at
+the same height is the expected result and says the libraries are comparable. A sample
+whose median is shifted by more than an amino acid or two from its neighbours, or whose
+box is conspicuously wider, is the one to question: that pattern comes from a technical
+problem — contamination from another receptor type, mis-assembled contigs, or a sample so
+shallow that a handful of clones set the whole distribution — rather than from biology.
+Cross-check any such sample against its depth and its retention rate above before reading
+anything biological into its repertoire.
+:::
 
 ```{r}
 #| label: cdr3-boxplot-display

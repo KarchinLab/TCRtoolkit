@@ -976,6 +976,19 @@ print(":::\n")
 ```
 **Figure 4. Longitudinal Clonal Dynamics of the TCR Repertoire.** One bar per timepoint (and compartment, when a patient was sampled in several), read from the top in time order; each bar sums to 100% of the unique clonotypes detected at that timepoint, split by their longitudinal status relative to the patient's earlier samples. The number of unique clonotypes is given as n= in the bar label; hover a segment for its clone count.
 
+Each clonotype at a timepoint falls in exactly one of five classes, set by comparing it
+with *that patient's own earlier samples*:
+
+| Status | What it means |
+|---|---|
+| **Baseline** | Every clone at the patient's first timepoint. Nothing precedes it, so no change can be measured — the whole first bar is Baseline by construction. |
+| **New** | Its CDR3β appears here for the **first time**: absent from every earlier sample of this patient. That can be a newly primed clone, one that infiltrated from a compartment not sampled earlier, or one that was present all along but too rare to be captured — a clone below sequencing depth reads as "new" the moment it expands. |
+| **Expanded** | Seen earlier, and now significantly **more** frequent (Fisher's exact test, FDR-corrected). |
+| **Contracted** | Seen earlier, and now significantly **less** frequent. |
+| **Stable** | Seen earlier, with no significant change either way. |
+
+: Longitudinal status of a clonotype {tbl-colwidths="[16,84]"}
+
 :::: {.callout-note title="More detail: why track individual clones" collapse="true"}
 To understand how the T-cell repertoire shifts in response to therapy, it is not enough to just look at overall diversity; we must track the specific trajectories of individual clones across multiple timepoints. By comparing the frequency of a clone at a given timepoint against its historical baseline, we can classify its behavior and visualize the macroscopic turnover of the patient's immune system.
 ::::

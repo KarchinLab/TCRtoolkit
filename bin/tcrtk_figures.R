@@ -263,3 +263,79 @@ tcrtk_figures_init <- function(dir) {
   }
   invisible(TRUE)
 }
+
+
+# ── Expand a figure to fill the screen ──────────────────────────────────────
+# Plotly's own modebar zooms *within* the figure's box, which does not help when the box
+# itself is too small to read - a 125-node network, or a heatmap with 40 columns. This adds
+# an "Expand" button to every figure that takes it full-screen (and back with Escape), where
+# the same drag-to-zoom then works over a far larger area.
+#
+# Returned as a self-contained <style> + <script> with no external dependency, so it works
+# in an embed-resources HTML file opened from disk. Call once per report, from a chunk with
+# `results: asis`:  cat(tcrtk_zoom_html())
+tcrtk_zoom_html <- function() {
+  '
+<style>
+.tcrtk-figbox { position: relative; }
+.tcrtk-expand {
+  position: absolute; top: 6px; right: 8px; z-index: 5;
+  font: 500 11px/1 Arial, Helvetica, sans-serif; color: #52514e;
+  background: rgba(255,255,255,0.92); border: 1px solid #d9d8d3; border-radius: 3px;
+  padding: 4px 7px; cursor: pointer; opacity: 0; transition: opacity .12s;
+}
+.tcrtk-figbox:hover .tcrtk-expand, .tcrtk-expand:focus { opacity: 1; }
+.tcrtk-expand:hover { background: #fff; border-color: #9b9a95; }
+.tcrtk-figbox:fullscreen { background: #fff; padding: 28px 18px 18px 18px; overflow: auto; }
+.tcrtk-figbox:fullscreen .tcrtk-expand { opacity: 1; }
+.tcrtk-figbox:fullscreen .plotly, .tcrtk-figbox:fullscreen .html-widget,
+.tcrtk-figbox:fullscreen > div { width: 100% !important; height: 100% !important; }
+@media print { .tcrtk-expand { display: none; } }
+</style>
+<script>
+(function () {
+  // Wrap each plot once it exists. Reports render widgets progressively, so this runs on
+  // load and then watches for any added later (tabs render their contents lazily).
+  function resize(box) {
+    try {
+      var el = box.querySelector(".js-plotly-plot");
+      if (el && window.Plotly) window.Plotly.Plots.resize(el);
+    } catch (e) {}
+  }
+  function attach(plot) {
+    if (!plot || plot.closest(".tcrtk-figbox")) return;
+    var box = document.createElement("div");
+    box.className = "tcrtk-figbox";
+    plot.parentNode.insertBefore(box, plot);
+    box.appendChild(plot);
+    var btn = document.createElement("button");
+    btn.className = "tcrtk-expand";
+    btn.type = "button";
+    btn.textContent = "\\u2922 Expand";
+    btn.title = "Fill the screen with this figure (Escape to come back)";
+    btn.addEventListener("click", function () {
+      if (document.fullscreenElement === box) {
+        document.exitFullscreen();
+      } else if (box.requestFullscreen) {
+        box.requestFullscreen().then(function () { setTimeout(function () { resize(box); }, 60); })
+                               .catch(function () {});
+      }
+    });
+    box.appendChild(btn);
+  }
+  function scan() { document.querySelectorAll(".js-plotly-plot").forEach(attach); }
+  document.addEventListener("fullscreenchange", function () {
+    var box = document.fullscreenElement;
+    document.querySelectorAll(".tcrtk-figbox").forEach(function (b) {
+      b.querySelector(".tcrtk-expand").textContent = (b === box) ? "\\u2715 Close" : "\\u2922 Expand";
+      resize(b);
+    });
+  });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", scan);
+  } else { scan(); }
+  new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
+'
+}

@@ -441,25 +441,61 @@ fmt_n <- function(x, digits = 0) {
 
 itable <- function(df, caption = NULL, pageSize = 10, ...) {
   if (!have(df)) return(note("No data available."))
-  # Whole-number columns (counts) without decimals; other numbers to 3 digits.
-  counts <- names(df)[vapply(df, function(x) is.numeric(x) && all(is.na(x) | x == round(x)), logical(1))]
-  cols <- setNames(lapply(counts, function(c) colDef(format = colFormat(digits = 0, separators = TRUE))), counts)
+  df <- as.data.frame(df)
+
+  # Column widths follow the content. Every column used to share one minWidth, so the page
+  # width was split evenly: a column holding a sentence ("Too few TCRs: 3 clones (minimum
+  # 25); also missing patient_id ...") or a list of sample names was squeezed into a sliver
+  # and wrapped one or two words per line, while a three-digit count beside it took the
+  # same room. Whole-number columns still print without decimals, others to 3 digits.
+  col_defs <- lapply(names(df), function(cl) {
+    v <- df[[cl]]
+    is_num <- is.numeric(v)
+    chars <- suppressWarnings(max(c(nchar(cl), nchar(as.character(v))), na.rm = TRUE))
+    if (!is.finite(chars)) chars <- nchar(cl)
+    long <- !is_num && chars > 60
+    colDef(
+      minWidth = if (is_num) max(80, min(150, 9 * chars + 20)) else max(110, min(420, 8 * chars + 28)),
+      align = if (is_num) "right" else "left",
+      format = if (is_num && all(is.na(v) | v == round(v)))
+                 colFormat(digits = 0, separators = TRUE)
+               else if (is_num) colFormat(digits = 3) else NULL,
+      # Long free text is held to two lines with the full value on hover, so one verbose
+      # row cannot make every row in the table tall.
+      style = if (long) list(whiteSpace = "normal", lineHeight = "1.35em",
+                             maxHeight = "2.9em", overflow = "hidden") else NULL,
+      cell = if (is_num) NULL else function(value)
+        htmltools::tags$span(title = as.character(value), as.character(value))
+    )
+  })
+  names(col_defs) <- names(df)
+
   reactable(
-    columns = if (length(cols)) cols else NULL,
     df,
-    searchable = TRUE, sortable = TRUE, filterable = FALSE,
-    highlight = TRUE, compact = TRUE, striped = TRUE,
+    columns = col_defs,
+    searchable = nrow(df) > 5, sortable = TRUE, filterable = FALSE, resizable = TRUE,
+    highlight = TRUE, compact = TRUE, striped = TRUE, wrap = FALSE,
     defaultPageSize = pageSize, showPageSizeOptions = TRUE,
     pageSizeOptions = c(5, 10, 25, 50, 100),
     defaultColDef = colDef(
-      format = colFormat(digits = 3),
-      minWidth = 90,
-      headerStyle = list(background = "#f7f7f8", fontWeight = 600)
+      headerStyle = list(background = "#f7f7f8", fontWeight = 600, whiteSpace = "nowrap")
     ),
+    style = list(fontSize = "13px"),
     ...
   )
 }
 ```
+
+```{r}
+#| label: tcrtk-figure-zoom
+#| results: asis
+#| echo: false
+# Adds an "Expand" button to every interactive figure (bin/tcrtk_figures.R). Plotly's own
+# modebar zooms inside the figure's box; this makes the box itself fill the screen, which
+# is what a dense network or a wide heatmap needs. No-op if the helper is unavailable.
+if (exists("tcrtk_zoom_html")) cat(tcrtk_zoom_html())
+```
+
 
 ```{r}
 #| label: load-all

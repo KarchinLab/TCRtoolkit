@@ -437,6 +437,17 @@ first_existing_col <- function(df, preferred, candidates = character()) {
 ```
 
 ```{r}
+#| label: tcrtk-figure-zoom
+#| results: asis
+#| echo: false
+# Adds an "Expand" button to every interactive figure (bin/tcrtk_figures.R). Plotly's own
+# modebar zooms inside the figure's box; this makes the box itself fill the screen, which
+# is what a dense network or a wide heatmap needs. No-op if the helper is unavailable.
+if (exists("tcrtk_zoom_html")) cat(tcrtk_zoom_html())
+```
+
+
+```{r}
 #| label: read-inputs
 # The Seurat object is optional. Without one (bulk data, or the single-cell VDJ-only
 # route; staged as a 0-byte NO_FILE) the consensus is built from the export table alone

@@ -177,14 +177,36 @@ cat("\n# Pseudobulk QC gate: which samples go forward {#sec-step-pseudobulk}\n\n
 ```
 
 **What this step did.** Collapsed each sample's cells into a clonotype table (the pseudobulk
-repertoire) and applied the inclusion rules: a sample needs enough clones and enough cells to
-support repertoire statistics, and needs a patient and timepoint in the sample sheet for any
-comparison across time.
+repertoire) and applied the inclusion rules in two stages. **Stage 1** needs enough clones and
+enough cells to support repertoire statistics. **Stage 2** needs a patient and a timepoint in
+the sample sheet. A sample removed at *either* stage is removed from everything downstream —
+not only from the comparisons across time, but from the per-sample repertoire metrics, the
+generation-probability (OLGA) step and the sequence-clustering steps (GIANA, GLIPH2,
+TCRdist3) as well. That is why every section below counts fewer samples than the run started
+with.
 
 ```{r}
 #| label: step-pseudobulk
+# Counted from the inclusion table, which covers both stages. Counting PASS in
+# pseudobulk_qc_summary.csv instead reports stage 1 only, so a run whose samples mostly fall
+# at stage 2 - a sample sheet with blank patient / timepoint - read as though nearly
+# everything went forward when most of it had not.
 if (!have(pb_qc) && !have(pb_incl)) {
   step_skipped("No pseudobulk QC tables were staged. The bulk route starts from clonotype tables, so this gate does not apply.")
+} else if (have(pb_incl) && "status" %in% names(pb_incl)) {
+  st      <- toupper(trimws(as.character(pb_incl$status)))
+  stage   <- if ("removed_at" %in% names(pb_incl)) trimws(as.character(pb_incl$removed_at)) else rep("", nrow(pb_incl))
+  n_all   <- nrow(pb_incl)
+  n_in    <- sum(st == "INCLUDED", na.rm = TRUE)
+  n_rm_qc <- sum(st == "REMOVED" & grepl("Pseudobulk QC", stage, fixed = TRUE), na.rm = TRUE)
+  n_rm_md <- sum(st == "REMOVED", na.rm = TRUE) - n_rm_qc
+  statstrip(list(
+    list(value = fmt_n(n_all), label = "Samples reaching the gate"),
+    list(value = fmt_n(n_in), label = "Samples passing", sub = "carried into every step below"),
+    list(value = fmt_n(n_rm_qc), label = "Removed: too few TCRs",
+         sub = "stage 1 — clones or cells below the minimum"),
+    list(value = fmt_n(n_rm_md), label = "Removed: sample sheet",
+         sub = "stage 2 — no patient or timepoint")))
 } else {
   n_in  <- if (have(pb_qc) && "pass" %in% names(pb_qc)) sum(toupper(trimws(pb_qc$pass)) == "PASS", na.rm = TRUE) else NA
   n_all <- if (have(pb_qc)) nrow(pb_qc) else NA
