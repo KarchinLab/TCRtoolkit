@@ -1931,9 +1931,11 @@ p_len_all <- ggplot(cdr3_len_all, aes(x = len, fill = chain_grp)) +
 
 save_plot_safe(p_len_all, glue("cdr3_length_hist_all.{params$figure_format}"))
 
-# Shown interactively, like every other figure in this report. One bar per integer length -
-# a CDR3 is a whole number of amino acids, so the 40 bins of the static version merged
-# neighbouring lengths - with the exact count per chain on hover and a clickable legend.
+# Shown interactively, like every other figure in this report. One bar per integer length,
+# with the exact count per chain on hover and a clickable legend. A CDR3 is a whole number
+# of amino acids, and the static version's 40 bins spanned only ~18 distinct lengths, so
+# each length landed in its own sub-1-aa bin with empty bins between: 22 of the 40 bins
+# held nothing, which is what made the bars look ragged and unevenly spaced.
 len_counts <- cdr3_len_all %>%
   count(chain_grp, len, name = "n") %>%
   group_by(chain_grp) %>%
@@ -2172,20 +2174,63 @@ Each sample gets one box per chain: the box spans the middle half of its CDR3 le
 (25th to 75th percentile), the line inside is the median, and the whiskers reach the rest
 of the distribution. Hover a box for its exact numbers.
 
-**What it is for.** CDR3 length is set by V(D)J recombination, not by the experiment, so
-it should look the same in every sample of the same chain. A healthy human TRB repertoire
-centres on a median of about 14–15 amino acids and TRA about 13–14, and both are tight:
-nearly all the mass sits between 10 and 20.
+**What it is for.** CDR3 length is set by V(D)J recombination, not by the library prep, so
+within one chain it should look much the same in every sample of a cohort. This figure is
+therefore read **across** samples, as an internal consistency check. It is deliberately
+not compared against an external reference value: reported CDR3 lengths depend on the
+calling convention (Cell Ranger reports the junction, including the conserved cysteine and
+the phenylalanine or tryptophan, which is two residues longer than the IMGT CDR3), so a
+number carried in from elsewhere can be off by two before any biology is considered. The
+cohort's own distribution is tabulated below and is the baseline each sample is judged
+against.
 
-**What to look for.** Read across the samples, not down a single one. Every box sitting at
-the same height is the expected result and says the libraries are comparable. A sample
-whose median is shifted by more than an amino acid or two from its neighbours, or whose
-box is conspicuously wider, is the one to question: that pattern comes from a technical
-problem — contamination from another receptor type, mis-assembled contigs, or a sample so
-shallow that a handful of clones set the whole distribution — rather than from biology.
-Cross-check any such sample against its depth and its retention rate above before reading
-anything biological into its repertoire.
+**What to look for.** A sample whose median sits well outside the per-sample range given
+below, or whose box is conspicuously wider, is the one to question. Before reading
+anything biological into it, check its depth and its retention rate above: the most common
+cause is simply too few cells, where a handful of clones set the whole distribution. A
+shift affecting one chain but not the other is worth checking at the contig level.
 :::
+
+```{r}
+#| label: cdr3-length-cohort-stats
+#| results: asis
+# The reference values this figure is read against are computed from this run rather than
+# quoted: CDR3 length depends on the calling convention, so a literature number can be two
+# residues off before any biology is considered.
+cdr3_cohort <- cdr3_len_all %>%
+  filter(chain_grp %in% c("TRA", "TRB", "TRG", "TRD")) %>%
+  group_by(chain_grp) %>%
+  summarise(
+    n_contigs  = n(),
+    median_len = stats::median(len, na.rm = TRUE),
+    iqr        = paste0(stats::quantile(len, 0.25, na.rm = TRUE), "–",
+                        stats::quantile(len, 0.75, na.rm = TRUE)),
+    central_99 = paste0(stats::quantile(len, 0.005, na.rm = TRUE), "–",
+                        stats::quantile(len, 0.995, na.rm = TRUE)),
+    n_samples  = dplyr::n_distinct(sample),
+    sample_medians = {
+      m <- tapply(len, sample, stats::median)
+      paste0(min(m, na.rm = TRUE), "–", max(m, na.rm = TRUE))
+    },
+    .groups = "drop"
+  )
+save_table_safe(cdr3_cohort, "cdr3_length_cohort_summary.tsv")
+
+print(scroll_kable(
+  cdr3_cohort %>%
+    transmute(Chain = chain_grp,
+              Contigs = comma(n_contigs),
+              `Median (aa)` = median_len,
+              `Middle 50%` = iqr,
+              `Central 99%` = central_99,
+              Samples = n_samples,
+              `Range of per-sample medians` = sample_medians),
+  caption = paste0("CDR3 length in this run, pooled over all samples. The last column is the ",
+                   "range of the individual sample medians — the spread the figure above shows. ",
+                   "A sample falling outside it is the one to check."),
+  height = "220px"
+))
+```
 
 ```{r}
 #| label: cdr3-boxplot-display

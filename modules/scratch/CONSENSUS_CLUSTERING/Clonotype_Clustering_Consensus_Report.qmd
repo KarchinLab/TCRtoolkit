@@ -1484,10 +1484,16 @@ if (isTRUE(params$show_consensus_sample_heatmap) && nrow(consensus_sample_tbl) >
 
 ## How much of each group the consensus covers
 
-Not every cell lands in a consensus cluster: a cell does only when the methods agree on
-its clonotype. A group whose cells rarely do is either sequenced too shallowly for the
-methods to find neighbours, or genuinely has few receptors that share a specificity.
-These figures are the fraction, per group, of cells carrying a consensus cluster.
+Not every cell lands in a consensus cluster: a cell does only when at least
+`consensus_min_methods` methods put its clonotype in the same cluster as another one.
+These figures give the fraction, per group, of cells that did.
+
+Read that fraction as a property of the data as much as of the biology. All of these
+methods cluster by **sequence similarity**, which is a proxy for shared specificity, not a
+measurement of it - a cluster is a hypothesis to test, not an epitope assignment. A group
+with a low fraction may hold few similar receptors, but it may equally be a group with too
+few cells for any clonotype to find a neighbour, so check the fraction against the group
+sizes in the table beside each figure before drawing anything from it.
 
 ```{r}
 #| label: fraction-plots
