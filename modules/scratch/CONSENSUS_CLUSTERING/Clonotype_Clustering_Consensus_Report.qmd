@@ -212,6 +212,109 @@ theme_scratch_pub <- function(base_size = 12) {
     )
 }
 
+# ── Interactive figure helpers ──────────────────────────────────────────────
+# Figures are built with plot_ly() directly rather than ggplotly(): this container pairs
+# ggplot2 4.x with plotly 4.10.4, which predates ggplot2's 4.x internals, so ggplotly()
+# dies with "subscript out of bounds" on most plots (see MASTER_SUMMARY/_ms_setup.qmd).
+# Native plot_ly() calls do not touch ggplot internals and are version-robust.
+# Every figure then supports hover for exact values, drag to zoom, double-click to reset.
+have_plotly <- requireNamespace("plotly", quietly = TRUE)
+
+# Colour-blind-checked categorical order, shared with every report (bin/tcrtk_figures.R).
+pal <- c("#2a78d6", "#eb6834", "#1baf7a", "#eda100",
+         "#e87ba4", "#008300", "#6250d6", "#e34948")
+
+# The camera button downloads an SVG: vector, editable, ready for a figure panel.
+pconf <- function(p) {
+  plotly::config(p, displaylogo = FALSE,
+                 modeBarButtonsToRemove = c("select2d", "lasso2d"),
+                 toImageButtonOptions = list(format = "svg", scale = 1))
+}
+
+# Left-aligned title. Plotly centres by default and then clips a long one against the
+# modebar; anchoring left with a generous top margin keeps the whole title on screen.
+ttl <- function(t) list(text = t, x = 0, xanchor = "left",
+                        font = list(size = params$base_size + 3))
+
+# Height that grows with the number of bars, so category labels never overlap however
+# many samples a run has. 22px per bar is comfortable at the default font size.
+bar_height <- function(n, per = 22, min_h = 260, max_h = 1400) {
+  max(min_h, min(max_h, 120 + per * max(n, 1)))
+}
+
+# Left margin wide enough for the longest category label (sample names here run past 30
+# characters), so a long name is never cut off at the plot edge.
+label_margin <- function(labels, per_char = 6.6, min_l = 90, max_l = 320) {
+  w <- suppressWarnings(max(nchar(as.character(labels)), na.rm = TRUE))
+  if (!is.finite(w)) w <- 10
+  max(min_l, min(max_l, 24 + per_char * w))
+}
+
+# Horizontal bar, sorted by value. df: cat (chr), val (num), hover (chr)
+hbar <- function(df, title, xlab, colour = "#2a78d6", tickformat = NULL, height = NULL) {
+  df <- df[order(df$val), , drop = FALSE]
+  df$cat <- factor(df$cat, levels = unique(df$cat))
+  pconf(plotly::plot_ly(df, x = ~val, y = ~cat, type = "bar", orientation = "h",
+                        textposition = "none", marker = list(color = colour),
+                        text = ~hover, hovertemplate = "%{text}<extra></extra>") %>%
+        plotly::layout(title = ttl(title),
+                       height = height %||% bar_height(nrow(df)),
+                       margin = list(l = label_margin(df$cat), t = 70, r = 30),
+                       xaxis = list(title = xlab, tickformat = tickformat),
+                       yaxis = list(title = "", automargin = TRUE)))
+}
+
+# Heatmap with the value printed in each cell. m: numeric matrix with dimnames.
+hmap <- function(m, title, colours = "YlOrRd", legend = "Cells", fmt = "%d",
+                 height = NULL, xlab = "", ylab = "", reverse_y = TRUE) {
+  rows <- rownames(m); cols <- colnames(m)
+  # Plotly draws the first row at the bottom; reverse so the matrix reads top-down
+  # like the table it came from.
+  if (reverse_y && length(rows) > 1) {
+    m <- m[rev(seq_len(nrow(m))), , drop = FALSE]
+    rows <- rev(rows)
+  }
+  txt <- matrix(sprintf(fmt, m), nrow = nrow(m), dimnames = dimnames(m))
+  pconf(plotly::plot_ly(x = cols, y = rows, z = m, type = "heatmap",
+                        colors = colours, text = txt, texttemplate = "%{text}",
+                        textfont = list(size = 10), xgap = 2, ygap = 2,
+                        hovertemplate = paste0("%{y} / %{x}<br>", legend, ": %{z}<extra></extra>"),
+                        colorbar = list(title = list(text = legend, side = "top"),
+                                        thickness = 12, len = 0.7)) %>%
+        plotly::layout(title = ttl(title),
+                       height = height %||% bar_height(length(rows), per = 26, min_h = 320),
+                       margin = list(l = label_margin(rows), t = 70, b = 130, r = 30),
+                       xaxis = list(title = xlab, tickangle = -45, automargin = TRUE,
+                                    type = "category"),
+                       yaxis = list(title = ylab, automargin = TRUE, type = "category")))
+}
+
+# A widget that is not a chunk's last expression - because the chunk also emits a table,
+# or sits inside a loop - never reaches knitr::knit_print on its own, so it would render
+# as raw text and lose its JavaScript dependencies. Registering it explicitly keeps both.
+# Call only from a chunk with `output: asis`. (Same helper as MASTER_SUMMARY/_ms_setup.qmd.)
+emit_widget <- function(w) {
+  if (inherits(w, "plotly")) {
+    w <- plotly::plotly_build(w)
+    if (!is.null(w$x$layout$height)) w$height <- w$x$layout$height
+  }
+  x <- knitr::knit_print(w)
+  knitr::knit_meta_add(attr(x, "knit_meta"))
+  cat("\n\n", x, "\n\n", sep = "")
+}
+
+# A kable with the house styling, printed - so it still appears when the call sits
+# inside an if block, where only the last expression would auto-print.
+show_table <- function(df, caption, full_width = FALSE) {
+  print(kableExtra::kbl(df, caption = caption) %>%
+          kableExtra::kable_styling(
+            full_width = full_width,
+            bootstrap_options = c("striped", "hover", "condensed", "responsive")))
+  # kable's HTML ends without a newline, so two tables in a row would otherwise be
+  # emitted butted together on one line.
+  cat("\n\n")
+}
+
 save_plot_safe <- function(plot_obj, filename,
                            width = params$figure_width,
                            height = params$figure_height,
@@ -419,24 +522,23 @@ if (!"META_BATCH" %in% colnames(seu@meta.data) && !is.null(batch_col)) {
 }
 }
 
-print(list(
-  resolved_label_col = label_col,
-  resolved_sample_col = sample_col,
-  resolved_patient_col = patient_col,
-  resolved_condition_col = condition_col,
-  resolved_timepoint_col = timepoint_col,
-  resolved_batch_col = batch_col,
-  resolved_clone_id_col = clone_id_col,
-  resolved_clone_size_col = clone_size_col,
-  resolved_paired_tcr_col = paired_tcr_col,
-  resolved_has_tcr_col = has_tcr_col,
-  resolved_gliph_cluster_col = gliph_cluster_col,
-  resolved_gliph_pattern_col = gliph_pattern_col,
-  resolved_tcrdist_cluster_col = tcrdist_cluster_col,
-  resolved_tcrdist_group_col = tcrdist_group_col,
-  resolved_giana_cluster_col = giana_cluster_col,
-  resolved_giana_group_col = giana_group_col
-))
+# Which input column each role resolved to. Kept as a table rather than printed as a raw
+# R list: it is rendered under "Input columns" below and saved for the record.
+column_map_tbl <- tibble::tibble(
+  role = c("Cell state / annotation", "Sample", "Patient", "Condition", "Timepoint",
+           "Batch", "Clone ID", "Clone size", "Paired TCR", "Has TCR",
+           "GLIPH2 cluster", "GLIPH2 pattern", "TCRdist3 cluster", "TCRdist3 group",
+           "GIANA cluster", "GIANA group"),
+  column = vapply(list(label_col, sample_col, patient_col, condition_col, timepoint_col,
+                       batch_col, clone_id_col, clone_size_col, paired_tcr_col, has_tcr_col,
+                       gliph_cluster_col, gliph_pattern_col, tcrdist_cluster_col,
+                       tcrdist_group_col, giana_cluster_col, giana_group_col),
+                  function(x) if (is.null(x) || !nzchar(as.character(x)[1])) NA_character_
+                              else as.character(x)[1], character(1))
+) %>%
+  mutate(status = ifelse(is.na(column), "not found", "resolved"),
+         column = ifelse(is.na(column), "—", column))
+save_table_safe(column_map_tbl, "resolved_column_mapping.tsv")
 
 ```
 
@@ -934,27 +1036,46 @@ save_table_safe(consensus_sample_tbl, "consensus_cluster_sample_composition.tsv"
 
 ```{r}
 #| label: overlap-matrix
-
-print(table(export_cells$has_gliph, useNA = "ifany"))
-print(table(export_cells$has_tcrdist, useNA = "ifany"))
-print(table(export_cells$has_giana, useNA = "ifany"))
-
-print(colnames(export_cells))
-print(sum(!is.na(export_cells$giana_cluster)))
-print(sum(!is.na(export_cells$giana_group)))
-
+# Cells each pair of methods both cover. The diagonal is a method's own coverage, so the
+# matrix reads as "of the N cells GLIPH2 clustered, how many did TCRdist3 also cluster".
 overlap_matrix <- outer(seq_along(method_flags), seq_along(method_flags), Vectorize(function(a, b)
   sum(export_cells[[method_flags[[a]]]] & export_cells[[method_flags[[b]]]], na.rm = TRUE)))
 rownames(overlap_matrix) <- names(method_flags)
 colnames(overlap_matrix) <- names(method_flags)
 save_table_safe(as.data.frame(overlap_matrix) %>% tibble::rownames_to_column("method"), "method_overlap_matrix.tsv")
+
+# Jaccard: |A and B| / |A or B|. The cell counts alone are dominated by whichever method
+# covers the most cells, so agreement is read from this instead.
+jaccard_matrix <- outer(seq_along(method_flags), seq_along(method_flags), Vectorize(function(a, b) {
+  A <- export_cells[[method_flags[[a]]]]; B <- export_cells[[method_flags[[b]]]]
+  u <- sum(A | B, na.rm = TRUE)
+  if (u == 0) NA_real_ else sum(A & B, na.rm = TRUE) / u
+}))
+rownames(jaccard_matrix) <- names(method_flags)
+colnames(jaccard_matrix) <- names(method_flags)
+save_table_safe(as.data.frame(jaccard_matrix) %>% tibble::rownames_to_column("method"), "method_overlap_jaccard.tsv")
+
+# Methods that clustered nothing in this run: their rows and columns would otherwise be a
+# band of empty cells with no explanation.
+empty_methods <- names(method_flags)[vapply(method_flags,
+  function(f) !any(export_cells[[f]], na.rm = TRUE), logical(1))]
 ```
 
 # Overview
 ```{r}
 #| label: overview
-kable(summary_rollup, caption = "High-level overview of consensus clonotype clustering.") %>%
-  kable_styling(full_width = FALSE, bootstrap_options = c("striped", "hover", "condensed"))
+#| results: asis
+show_table(summary_rollup, "High-level overview of consensus clonotype clustering.")
+```
+
+## Input columns
+
+```{r}
+#| label: column-map
+#| results: asis
+show_table(column_map_tbl %>% rename(`Metadata role` = role, `Input column` = column,
+                                     Status = status),
+           "Input columns this run resolved each metadata role to. A role marked \"not found\" is absent from the data and every summary that needs it is skipped.")
 ```
 
 # Method presence and overlap
@@ -962,7 +1083,10 @@ kable(summary_rollup, caption = "High-level overview of consensus clonotype clus
 ## Cells covered by each method
 ```{r}
 #| label: method-presence-plot
+#| results: asis
 if (isTRUE(params$show_method_presence_barplot)) {
+  n_cells_total <- nrow(export_cells)
+
   p_presence <- method_presence_summary %>%
     mutate(method = fct_reorder(method, frac_cells)) %>%
     ggplot(aes(x = method, y = frac_cells)) +
@@ -976,63 +1100,121 @@ if (isTRUE(params$show_method_presence_barplot)) {
     ) +
     theme_scratch_pub(params$base_size)
 
-  p_presence
+  # The static copy is written for the figure panel; the report itself shows the
+  # interactive version below. (This print() is the fix for a section that used to
+  # render empty: the bare `p_presence` here was not the chunk's last expression, so
+  # knitr never printed it.)
   save_plot_safe(p_presence, glue("method_presence_barplot.{params$figure_format}"))
+
+  if (have_plotly) {
+    emit_widget(hbar(
+      data.frame(
+        cat = method_presence_summary$method,
+        val = method_presence_summary$frac_cells,
+        hover = sprintf("<b>%s</b><br>%s of %s cells (%.1f%%)",
+                        method_presence_summary$method,
+                        comma(method_presence_summary$n_cells),
+                        comma(n_cells_total),
+                        100 * method_presence_summary$frac_cells)
+      ),
+      title = "Method coverage across cells",
+      xlab = "Fraction of cells the method clustered",
+      tickformat = ".0%"
+    ))
+  } else {
+    print(p_presence)
+  }
+
+  show_table(
+    method_presence_summary %>%
+      transmute(Method = method,
+                Cells = comma(n_cells),
+                `Share of cells` = percent(frac_cells, accuracy = 0.1)),
+    glue("Cells each method clustered, out of {comma(n_cells_total)} in the export.")
+  )
 }
 ```
 
 ## Agreement between methods
 ```{r}
+#| label: method-overlap-note
+#| results: asis
+# Methods that clustered nothing carry no information in either matrix, and a blank band
+# of cells with no explanation is what made this figure unreadable. They are named here
+# and left out of the figures below.
+overlap_keep <- setdiff(names(method_flags), empty_methods)
+
+if (length(empty_methods) > 0) {
+  many <- length(empty_methods) > 1
+  cat(sprintf(paste0(
+    "::: {.callout-warning}\n",
+    "## %s clustered no cells in this run\n\n",
+    "%s produced no cluster labels, so %s left out of the figures below and %s no part ",
+    "in the consensus. Check that the method ran and that its export reached this module.\n",
+    ":::\n\n"),
+    paste(empty_methods, collapse = " and "),
+    paste(empty_methods, collapse = " and "),
+    if (many) "they are" else "it is",
+    if (many) "take" else "takes"))
+}
+if (length(overlap_keep) < 2) {
+  cat("Fewer than two methods clustered any cells, so there is no pairwise agreement to show.\n\n")
+}
+```
+
+```{r}
 #| label: method-overlap-heatmap
 #| fig-width: 7
 #| fig-height: 6
-if (isTRUE(params$show_method_overlap_heatmap)) {
+if (isTRUE(params$show_method_overlap_heatmap) && length(overlap_keep) >= 2) {
+  om <- overlap_matrix[overlap_keep, overlap_keep, drop = FALSE]
+  jm <- jaccard_matrix[overlap_keep, overlap_keep, drop = FALSE]
+  h <- max(340, 110 + 70 * length(overlap_keep))
 
-  finite_vals <- as.numeric(overlap_matrix)
-  finite_vals <- finite_vals[is.finite(finite_vals)]
-
-  if (length(finite_vals) == 0) {
-    cat("No method-overlap heatmap was produced because the overlap matrix contained no finite values.\n")
+  if (have_plotly) {
+    # Jaccard rather than raw cell counts: a count matrix is dominated by whichever
+    # method covered the most cells, which is a coverage difference, not disagreement.
+    hmap(round(jm, 3),
+         title = "Agreement between clustering methods",
+         colours = "YlGnBu", legend = "Jaccard", fmt = "%.2f", height = h)
   } else {
-    min_val <- min(finite_vals, na.rm = TRUE)
-    max_val <- max(finite_vals, na.rm = TRUE)
-
-    if (max_val <= min_val) {
-      cat("Method-overlap heatmap was skipped because all overlap values were identical.\n\n")
-
-      print(
-        kableExtra::kbl(
-          as.data.frame(overlap_matrix) %>% tibble::rownames_to_column("method"),
-          caption = "Method overlap matrix."
-        ) %>%
-          kableExtra::kable_styling(
-            full_width = FALSE,
-            bootstrap_options = c("striped", "hover", "condensed")
-          )
-      )
-    } else {
-      mid_val <- (min_val + max_val) / 2
-      ht <- Heatmap(
-        overlap_matrix,
-        name = "Cells",
-        col = colorRamp2(
-          c(min_val, mid_val, max_val),
-          c("white", "gold", "firebrick")
-        ),
-        cluster_rows = FALSE,
-        cluster_columns = FALSE,
-        row_names_side = "left",
-        row_names_gp = grid::gpar(fontsize = 10),
-        column_names_gp = grid::gpar(fontsize = 10),
-        rect_gp = grid::gpar(col = "grey85"),
-        column_title = "Pairwise overlap between clustering methods",
-        heatmap_legend_param = list(title = "Cells")
-      )
-            
-
-      ComplexHeatmap::draw(ht)
-    }
+    ComplexHeatmap::draw(Heatmap(
+      jm, name = "Jaccard",
+      col = colorRamp2(c(0, 0.5, 1), c("white", "gold", "firebrick")),
+      cluster_rows = FALSE, cluster_columns = FALSE, row_names_side = "left",
+      cell_fun = function(j, i, x, y, w, ht_h, fill)
+        grid::grid.text(sprintf("%.2f", jm[i, j]), x, y, gp = grid::gpar(fontsize = 9)),
+      rect_gp = grid::gpar(col = "grey85"),
+      column_title = "Agreement between clustering methods (Jaccard)"
+    ))
   }
+}
+```
+
+Jaccard is the cells two methods both clustered divided by the cells either clustered: 1
+means they cover exactly the same cells, 0 that they share none. The diagonal is a method
+against itself. Raw cell counts are in the table below, where the diagonal is each
+method's own coverage.
+
+```{r}
+#| label: method-overlap-table
+#| results: asis
+if (length(overlap_keep) >= 2) {
+  pair_tbl <- pairwise_overlap_tbl %>%
+    tidyr::separate(comparison, into = c("Method A", "Method B"), sep = "_vs_", remove = TRUE) %>%
+    filter(`Method A` %in% overlap_keep, `Method B` %in% overlap_keep) %>%
+    rowwise() %>%
+    mutate(
+      `Cells in A` = comma(overlap_matrix[`Method A`, `Method A`]),
+      `Cells in B` = comma(overlap_matrix[`Method B`, `Method B`]),
+      `Cells in both` = comma(n_overlap),
+      Jaccard = sprintf("%.3f", jaccard_matrix[`Method A`, `Method B`])
+    ) %>%
+    ungroup() %>%
+    select(`Method A`, `Method B`, `Cells in A`, `Cells in B`, `Cells in both`, Jaccard)
+  show_table(pair_tbl,
+             "Pairwise method agreement. Jaccard is cells in both divided by cells in either.",
+             full_width = TRUE)
 }
 ```
 
@@ -1043,6 +1225,7 @@ if (isTRUE(params$show_method_overlap_heatmap)) {
 #| label: consensus-cluster-plots
 #| fig-width: 12
 #| fig-height: 9
+#| results: asis
 
 if (!has_seurat) {
   cat("No embedding overlay: no GEX/Seurat object was provided for this run.\n")
@@ -1094,11 +1277,28 @@ if (isTRUE(params$show_consensus_size_barplot) && nrow(consensus_cluster_summary
     ) +
     theme_scratch_pub(params$base_size)
 
-  print(p_bar)
   save_plot_safe(
     p_bar,
-    glue("consensus_cluster_size_barplot.{params$figure_format}")
+    glue("consensus_cluster_size_barplot.{params$figure_format}"),
+    height = max(params$figure_height, 1.2 + 0.26 * nrow(top_clusters))
   )
+
+  if (have_plotly) {
+    emit_widget(hbar(
+      data.frame(
+        cat = as.character(top_clusters$consensus_cluster),
+        val = top_clusters$n_cells,
+        hover = sprintf("<b>%s</b><br>%s cells",
+                        as.character(top_clusters$consensus_cluster),
+                        comma(top_clusters$n_cells))
+      ),
+      title = glue("Largest consensus clonotype clusters (top {top_clusters_display})"),
+      xlab = "Cells",
+      tickformat = ","
+    ))
+  } else {
+    print(p_bar)
+  }
 } else {
   cat("No consensus cluster-size barplot was produced because no consensus clusters were available.\n")
 }
@@ -1108,6 +1308,7 @@ if (isTRUE(params$show_consensus_size_barplot) && nrow(consensus_cluster_summary
 ## Clusters found by each method
 ```{r}
 #| label: method-cluster-count-plot
+#| results: asis
 if (isTRUE(params$show_method_cluster_count_barplot)) {
   method_cluster_counts <- tibble(
     method = c(names(method_flags), "Consensus"),
@@ -1134,22 +1335,73 @@ if (isTRUE(params$show_method_cluster_count_barplot)) {
     ) +
     theme_scratch_pub(params$base_size)
 
-  p_counts
+  # As in 'Cells covered by each method': the static copy is for the figure panel, the
+  # interactive one is what the report shows. A bare `p_counts` here printed nothing,
+  # because it was not the chunk's last expression - this section rendered empty.
   save_plot_safe(p_counts, glue("method_cluster_count_barplot.{params$figure_format}"))
+
+  if (have_plotly) {
+    emit_widget(hbar(
+      data.frame(
+        cat = method_cluster_counts$method,
+        val = method_cluster_counts$n_clusters,
+        hover = sprintf("<b>%s</b><br>%s clusters",
+                        method_cluster_counts$method,
+                        comma(method_cluster_counts$n_clusters))
+      ),
+      title = "Number of clusters detected by method",
+      xlab = "Clusters",
+      colour = "#1baf7a"
+    ))
+  } else {
+    print(p_counts)
+  }
+
+  show_table(
+    method_cluster_counts %>% transmute(Method = method, Clusters = comma(n_clusters)),
+    "Distinct clusters each method produced, and the consensus clusters their agreement yielded."
+  )
 }
 ```
 
 ## Consensus clusters by cell state
 ```{r}
 #| label: consensus-annotation-heatmap
-if (isTRUE(params$show_consensus_annotation_heatmap) && nrow(consensus_annotation_tbl) > 0) {
+#| results: asis
+# A heatmap of cell state is only informative when cell states exist. On the VDJ-only
+# route there is no GEX object, so every cell is "Unannotated" and this used to draw a
+# single-column heatmap carrying no information beyond cluster size - which the cluster
+# size barplot above already shows. Say so instead, and fall back to the sizes table.
+annot_levels <- setdiff(unique(as.character(consensus_annotation_tbl$annot)),
+                        c(NA, "", "Unannotated", "unannotated", "NA", "unknown", "Unknown"))
+
+if (!isTRUE(params$show_consensus_annotation_heatmap) || nrow(consensus_annotation_tbl) == 0) {
+  cat("No annotation composition is shown: no per-cell annotation reached this module.\n\n")
+} else if (length(annot_levels) < 2) {
+  cat(paste0(
+    "::: {.callout-note}\n",
+    "## No cell-state breakdown on this route\n\n",
+    "Every cell carries the same annotation",
+    if (length(annot_levels) == 1) paste0(" (\"", annot_levels, "\")") else " (none)",
+    ", so there is nothing to break the consensus clusters down by. Cell states come from ",
+    "the annotated GEX object, which this run did not have; on the VDJ+GEX route this ",
+    "section shows which states each consensus cluster is made of.\n",
+    ":::\n\n"))
+} else {
+  cat("\n")
+}
+```
+
+```{r}
+#| label: consensus-annotation-heatmap-figure
+if (isTRUE(params$show_consensus_annotation_heatmap) && length(annot_levels) >= 2) {
   top_clusters <- consensus_cluster_summary %>%
     filter(n_cells >= params$min_cluster_size_plot) %>%
     slice_head(n = params$top_n_clusters) %>%
     pull(consensus_cluster)
 
   mat_df <- consensus_annotation_tbl %>%
-    filter(consensus_cluster %in% top_clusters) %>%
+    filter(consensus_cluster %in% top_clusters, annot %in% annot_levels) %>%
     pivot_wider(names_from = annot, values_from = n_cells, values_fill = 0) %>%
     as.data.frame()
 
@@ -1157,30 +1409,24 @@ if (isTRUE(params$show_consensus_annotation_heatmap) && nrow(consensus_annotatio
   mat_df$consensus_cluster <- NULL
   mat <- as.matrix(mat_df)
 
-  max_mat <- max(mat, na.rm = TRUE)
-  if (!is.finite(max_mat) || max_mat <= 0) max_mat <- 1
-  
-  ht <- Heatmap(
-    mat,
-    name = "Cells",
-    col = circlize::colorRamp2(
-      c(0, max_mat / 2, max_mat),
-      c("white", "gold", "firebrick")
-    ),
-    cluster_rows = TRUE,
-    cluster_columns = TRUE,
-    row_names_side = "left",
-    row_names_gp = grid::gpar(fontsize = 8),
-    column_names_gp = grid::gpar(fontsize = 9),
-    column_names_rot = 45,
-    rect_gp = grid::gpar(col = "grey85"),
-    column_title = "Annotation composition of consensus clusters",
-    heatmap_legend_param = list(title = "Cells")
-  )
-    
-  ComplexHeatmap::draw(ht)
+  if (have_plotly && nrow(mat) > 0 && ncol(mat) > 0) {
+    hmap(mat,
+         title = "Cell states making up each consensus cluster",
+         colours = "YlOrRd", legend = "Cells", fmt = "%d",
+         xlab = "Cell state", ylab = "Consensus cluster")
+  } else {
+    max_mat <- max(mat, na.rm = TRUE)
+    if (!is.finite(max_mat) || max_mat <= 0) max_mat <- 1
+    ComplexHeatmap::draw(Heatmap(
+      mat, name = "Cells",
+      col = circlize::colorRamp2(c(0, max_mat / 2, max_mat), c("white", "gold", "firebrick")),
+      cluster_rows = TRUE, cluster_columns = TRUE, row_names_side = "left",
+      row_names_gp = grid::gpar(fontsize = 8), column_names_gp = grid::gpar(fontsize = 9),
+      column_names_rot = 45, rect_gp = grid::gpar(col = "grey85"),
+      column_title = "Cell states making up each consensus cluster"
+    ))
+  }
 }
-
 ```
 
 ## Consensus clusters across samples
@@ -1201,36 +1447,41 @@ if (isTRUE(params$show_consensus_sample_heatmap) && nrow(consensus_sample_tbl) >
   mat_df$consensus_cluster <- NULL
   mat <- as.matrix(mat_df)
 
-  max_mat <- max(mat, na.rm = TRUE)
-  if (!is.finite(max_mat) || max_mat <= 0) max_mat <- 1
-  
-  ht <- Heatmap(
-    mat,
-    name = "Cells",
-    col = circlize::colorRamp2(
-      c(0, max_mat / 2, max_mat),
-      c("white", "skyblue", "navy")
-    ),
-    cluster_rows = TRUE,
-    cluster_columns = TRUE,
-    row_names_side = "left",
-    row_names_gp = grid::gpar(fontsize = 8),
-    column_names_gp = grid::gpar(fontsize = 8),
-    column_names_rot = 45,
-    rect_gp = grid::gpar(col = "grey85"),
-    column_title = "Sample composition of consensus clusters",
-    heatmap_legend_param = list(title = "Cells")
-  )
-    
-
-  ComplexHeatmap::draw(ht)
+  if (have_plotly && nrow(mat) > 0 && ncol(mat) > 0) {
+    # Height follows the cluster count and the bottom margin the longest sample name,
+    # so neither the row labels nor the rotated sample names collide.
+    hmap(mat,
+         title = "Samples making up each consensus cluster",
+         colours = "Blues", legend = "Cells", fmt = "%d",
+         xlab = "Sample", ylab = "Consensus cluster",
+         height = max(360, 150 + 24 * nrow(mat)))
+  } else {
+    max_mat <- max(mat, na.rm = TRUE)
+    if (!is.finite(max_mat) || max_mat <= 0) max_mat <- 1
+    ComplexHeatmap::draw(Heatmap(
+      mat, name = "Cells",
+      col = circlize::colorRamp2(c(0, max_mat / 2, max_mat), c("white", "skyblue", "navy")),
+      cluster_rows = TRUE, cluster_columns = TRUE, row_names_side = "left",
+      row_names_gp = grid::gpar(fontsize = 8), column_names_gp = grid::gpar(fontsize = 8),
+      column_names_rot = 45, rect_gp = grid::gpar(col = "grey85"),
+      column_title = "Samples making up each consensus cluster"
+    ))
+  }
 }
 
 ```
 
+## How much of each group the consensus covers
+
+Not every cell lands in a consensus cluster: a cell does only when the methods agree on
+its clonotype. A group whose cells rarely do is either sequenced too shallowly for the
+methods to find neighbours, or genuinely has few receptors that share a specificity.
+These figures are the fraction, per group, of cells carrying a consensus cluster.
+
 ```{r}
 #| label: fraction-plots
-plot_frac_by_group <- function(df, group_col, title_txt, filename) {
+#| results: asis
+plot_frac_by_group <- function(df, group_col, title_txt, filename, group_label = "Group") {
   tmp <- df %>%
     filter(!is.na(.data[[group_col]])) %>%
     group_by(.data[[group_col]]) %>%
@@ -1257,30 +1508,71 @@ plot_frac_by_group <- function(df, group_col, title_txt, filename) {
     ) +
     theme_scratch_pub(params$base_size)
 
-  print(p)
-  save_plot_safe(p, filename)
+  # The static copy keeps a fixed canvas, so with ~40 samples its category labels
+  # overlapped and the title ran off the edge. The interactive version shown in the
+  # report sizes its height to the number of bars and its left margin to the longest
+  # label, and left-anchors the title, so neither can happen.
+  save_plot_safe(p, filename,
+                 height = max(params$figure_height, 1.2 + 0.26 * nrow(tmp)))
+
+  if (have_plotly) {
+    emit_widget(hbar(
+      data.frame(
+        cat = as.character(tmp[[group_col]]),
+        val = tmp$frac_consensus,
+        hover = sprintf("<b>%s</b><br>%s of %s cells (%.1f%%)",
+                        as.character(tmp[[group_col]]),
+                        comma(tmp$n_consensus), comma(tmp$n_cells),
+                        100 * tmp$frac_consensus)
+      ),
+      title = title_txt,
+      xlab = "Cells with a consensus cluster",
+      tickformat = ".0%"
+    ))
+  } else {
+    print(p)
+  }
+
+  frac_tbl <- tmp %>%
+    arrange(desc(frac_consensus)) %>%
+    transmute(.group = as.character(.data[[group_col]]),
+              Cells = comma(n_cells),
+              `In a consensus cluster` = comma(n_consensus),
+              Share = percent(frac_consensus, accuracy = 0.1))
+  names(frac_tbl)[1] <- group_label
+  show_table(
+    frac_tbl,
+    glue("{title_txt}. Groups with fewer than {params$min_cells_per_group} cells are left out."),
+    full_width = TRUE
+  )
   invisible(p)
 }
 
-if (isTRUE(params$show_fraction_by_annotation)) {
+# By cell state only where cell states exist: on the VDJ-only route every cell is
+# "Unannotated" and the figure is a single bar repeating the run-level fraction.
+if (isTRUE(params$show_fraction_by_annotation) && length(annot_levels) >= 2) {
   plot_frac_by_group(export_cells %>% rename(group_annot = annot), "group_annot",
-                     "Fraction of cells with consensus cluster by cell state",
-                     glue("consensus_fraction_by_annotation.{params$figure_format}"))
+                     "Fraction of cells with a consensus cluster, by cell state",
+                     glue("consensus_fraction_by_annotation.{params$figure_format}"),
+                     group_label = "Cell state")
 }
 if (isTRUE(params$show_fraction_by_sample) && any(!is.na(export_cells$sample))) {
   plot_frac_by_group(export_cells, "sample",
-                     "Fraction of cells with consensus cluster by sample",
-                     glue("consensus_fraction_by_sample.{params$figure_format}"))
+                     "Fraction of cells with a consensus cluster, by sample",
+                     glue("consensus_fraction_by_sample.{params$figure_format}"),
+                     group_label = "Sample")
 }
 if (isTRUE(params$show_fraction_by_condition) && any(!is.na(export_cells$condition))) {
   plot_frac_by_group(export_cells, "condition",
-                     "Fraction of cells with consensus cluster by condition",
-                     glue("consensus_fraction_by_condition.{params$figure_format}"))
+                     "Fraction of cells with a consensus cluster, by condition",
+                     glue("consensus_fraction_by_condition.{params$figure_format}"),
+                     group_label = "Condition")
 }
 if (isTRUE(params$show_fraction_by_patient) && any(!is.na(export_cells$patient))) {
   plot_frac_by_group(export_cells, "patient",
-                     "Fraction of cells with consensus cluster by patient",
-                     glue("consensus_fraction_by_patient.{params$figure_format}"))
+                     "Fraction of cells with a consensus cluster, by patient",
+                     glue("consensus_fraction_by_patient.{params$figure_format}"),
+                     group_label = "Patient")
 }
 ```
 
@@ -1288,18 +1580,23 @@ if (isTRUE(params$show_fraction_by_patient) && any(!is.na(export_cells$patient))
 
 ```{r}
 #| label: summary-tables-display
+#| results: asis
+# Each table goes through show_table(), which prints: as bare kable() calls inside this
+# if block only the last one was ever rendered.
 if (isTRUE(params$show_summary_tables)) {
-  kable(consensus_cluster_summary %>% slice_head(n = params$top_n_clusters),
-        caption = "Top consensus clonotype clusters by cell count.") %>%
-    kable_styling(full_width = FALSE, bootstrap_options = c("striped", "hover", "condensed"))
+  show_table(consensus_cluster_summary %>% slice_head(n = params$top_n_clusters),
+             "Top consensus clonotype clusters by cell count.", full_width = TRUE)
 
-  kable(annotation_consensus_summary %>% slice_head(n = params$top_n_states_heatmap),
-        caption = "Top annotations ranked by consensus-clustered fraction.") %>%
-    kable_styling(full_width = TRUE, bootstrap_options = c("striped", "hover", "condensed", "responsive"))
+  if (length(annot_levels) >= 2) {
+    show_table(annotation_consensus_summary %>% slice_head(n = params$top_n_states_heatmap),
+               "Top cell states ranked by the fraction of their cells in a consensus cluster.",
+               full_width = TRUE)
+  }
 
-  kable(method_presence_summary,
-        caption = "Method-level cell coverage summary.") %>%
-    kable_styling(full_width = FALSE, bootstrap_options = c("striped", "hover", "condensed"))
+  show_table(method_presence_summary %>%
+               transmute(Method = method, Cells = comma(n_cells),
+                         `Share of cells` = percent(frac_cells, accuracy = 0.1)),
+             "Method-level cell coverage summary.")
 }
 ```
 
