@@ -153,15 +153,24 @@ params:
   report_label: "T-Cell Integration"
 ---
 
-# ========================================================
-## Integrates post-QC VDJ contigs with an annotated Seurat object using scRepertoire and a robust fast-merge strategy.
-## Performs barcode cleaning, harmonization checks, and merge diagnostics to maximize reliable TCR↔GEX matching.
-## Adds per-cell TCR metadata to Seurat, including clonotype IDs, paired chains, and clone sizes.
-## Builds a T-cell-focused integrated object and generates high-quality embedding and clonotype visualizations.
-## Exports reusable RDS objects, diagnostic tables, and summary figures for downstream TCRi, CoNGA, and clustering modules.
-# ========================================================
+::: {.callout-note collapse="true"}
+## What this report does
 
-## setup
+* Integrates post-QC VDJ contigs with an annotated Seurat object using scRepertoire and a
+  robust barcode-matching strategy.
+* Performs barcode cleaning, harmonisation checks and merge diagnostics to maximise
+  reliable TCR-to-cell assignment.
+* Adds per-cell TCR metadata to Seurat: clonotype IDs, paired chains and clone size.
+* Builds a T-cell-focused integrated object with embedding and clonotype figures.
+* Exports reusable RDS objects, diagnostic tables and summary figures for the downstream
+  TCRi, CoNGA and clustering modules.
+
+**Two clone-size columns.** `clone_size` counts a clonotype's cells across the whole
+cohort; `clone_size_sample` counts them within one sample. Per-sample views of expansion
+use `clone_size_sample`, because a clone with one cell here and hundreds elsewhere is not
+expanded here.
+:::
+
 ```{r}
 #| label: setup
 suppressPackageStartupMessages({
@@ -711,7 +720,6 @@ metadata_tbl <- safe_read_table(params$metadata_file)
 vdj_qc_summary_tbl <- safe_read_table(params$vdj_qc_summary_file)
 ```
 
-## standardize-contigs
 ```{r}
 #| label: standardize-contigs
 sample_col_ctg <- first_existing_col(contigs_all_post, params$contig_sample_col, params$contig_sample_candidates)
@@ -760,7 +768,6 @@ head(contigs_all_post)
 
 ```
 
-## reconcile-sample-names
 ```{r}
 #| label: reconcile-sample-names
 # TCR and GEX libraries from the same well are usually named by library type
@@ -797,7 +804,6 @@ contigs_all_post$vdj_sample <- contigs_all_post$sample
 contigs_all_post$sample <- unname(name_map[contigs_all_post$sample])
 ```
 
-## SCrepertoire prepare
 ```{r}
 #| label: prepare-screpertoire
 if (isTRUE(params$filter_to_t_ab) && any(contigs_all_post$chain %in% c("TRG", "TRD"))) {
@@ -839,7 +845,6 @@ comb_cells_tbl <- data.frame(sample = names(comb_cells), cells = comb_cells, str
 save_table_safe(comb_cells_tbl, "scRepertoire_cells_per_sample.tsv")
 ```
 
-## barcode-preclean
 ```{r}
 #| label: barcode-preclean
 if (isTRUE(params$clean_duplicated_sample_prefix)) {
@@ -867,7 +872,7 @@ if (!"META_TIMECOND" %in% colnames(seu@meta.data) && !is.null(condition_col_seu)
 if (!"META_BATCH" %in% colnames(seu@meta.data) && !is.null(batch_col_seu)) seu$META_BATCH <- as.character(seu@meta.data[[batch_col_seu]])
 ```
 
-## Sample Matching Diagnostic
+# Sample matching diagnostic
 
 ```{r}
 #| label: sample-matching-diagnostic
@@ -938,7 +943,6 @@ knitr::kable(sample_match_tbl, row.names = FALSE,
              caption = "Sample presence in VDJ and GEX data")
 ```
 
-## overlap-preharm
 ```{r}
 #| label: overlap-preharm
 tcr_barcodes_pre <- unique(unlist(lapply(combined, `[[`, "barcode")))
@@ -960,7 +964,6 @@ writeLines(as.character(selected_transform), file.path(params$outdir, params$tab
 head(as.character(selected_transform))
 ```
 
-## harmonization-apply
 ```{r}
 #| label: harmonization-apply
 if (isTRUE(params$barcode_harmonization_required) &&
@@ -988,7 +991,6 @@ if (isTRUE(params$barcode_harmonization_required) &&
 }
 ```
 
-## overlap-postharm
 ```{r}
 #| label: overlap-postharm
 tcr_barcodes <- unique(unlist(lapply(combined, `[[`, "barcode")))
@@ -1011,7 +1013,6 @@ barcode_overlap_summary <- data.frame(
 save_table_safe(barcode_overlap_summary, "barcode_overlap_summary.tsv")
 ```
 
-## overlap-by-sample
 ```{r}
 #| label: overlap-by-sample
 barcode_overlap_by_sample <- rbindlist(lapply(names(combined), function(sid) {
@@ -1028,7 +1029,6 @@ barcode_overlap_by_sample <- rbindlist(lapply(names(combined), function(sid) {
 save_table_safe(barcode_overlap_by_sample, "barcode_overlap_by_sample.tsv")
 ```
 
-## meta-key-audit
 ```{r}
 #| label: meta-key-audit
 md <- seu@meta.data
@@ -1056,7 +1056,6 @@ meta_key_audit <- data.frame(
 save_table_safe(meta_key_audit, "meta_key_choices.tsv")
 ```
 
-## build-per-cell-tcr
 ```{r}
 #| label: build-per-cell-tcr
 dt <- as.data.table(contigs_all_post)
@@ -1101,7 +1100,6 @@ if (length(meta_cols_ctg)) {
 }
 ```
 
-## evaluate-merge-strategies
 ```{r}
 #| label: evaluate-merge-strategies
 seu_md_dt <- as.data.table(seu@meta.data, keep.rownames = "cell_id")
@@ -1184,7 +1182,6 @@ diag_tbl[, pct_tcr_matched := round(100 * matches / total_vdj, 2)]
 save_table_safe(diag_tbl, "tcr_merge_match_diagnostics.tsv")
 ```
 
-## per-sample-coverage
 ```{r}
 #| label: per-sample-coverage
 matched_keys <- intersect(unique(seu_tbl$key), unique(tcr_tbl$key))
@@ -1218,7 +1215,6 @@ per_sample_cov[, `:=`(
 save_table_safe(per_sample_cov, "tcr_merge_per_sample_coverage.tsv")
 ```
 
-## final-merge-to-seurat
 ```{r}
 #| label: final-merge-to-seurat
 tcr_annot <- merge(
@@ -1294,7 +1290,6 @@ save_rds_safe(seu, "seurat_with_TCR_integrated.rds")
 
 ```
 
-## screpertoire-merge
 ```{r}
 #| label: screpertoire-merge-optional
 
@@ -1552,7 +1547,6 @@ if (isTRUE(screp_combined_expression_ok)) {
 ```
 
 
-## subset-tcells
 ```{r}
 #| label: subset-tcells
 
@@ -1583,7 +1577,6 @@ if (!(reduction_to_use %in% names(seu_t@reductions))) {
 
 ```
 
-### tcell-clone-size
 ```{r}
 #| label: tcell-clone-size
 if (!"clone_size" %in% colnames(seu_t@meta.data)) {
@@ -1595,7 +1588,6 @@ if (!"clone_size" %in% colnames(seu_t@meta.data)) {
 save_rds_safe(seu_t, "seurat_tcells_with_TCR.rds")
 ```
 
-## tcell-summaries
 ```{r}
 #| label: tcell-summaries
 sample_col_export <- choose_col(seu_t@meta.data, "META_SAMPLE", sample_col_seu)
@@ -1624,6 +1616,16 @@ export_cells <- seu_t@meta.data %>%
     has_tcr = .data[["has_tcr"]]
   ) %>%
   left_join(umap_df, by = "cell_id")
+
+# `clone_size` above counts a clonotype's cells across the WHOLE cohort (it is assigned
+# `by = clone_id`, not by sample). Any per-sample view of expansion needs the per-sample
+# count: otherwise a clone with one cell here and 300 elsewhere is binned as
+# hyperexpanded in this sample. Clones persisting across a patient's timepoints - the
+# biology this report exists to show - are exactly the ones that get it wrong.
+export_cells <- export_cells %>%
+  group_by(sample, clone_id) %>%
+  mutate(clone_size_sample = ifelse(is.na(clone_id) | clone_id == "", 0L, dplyr::n())) %>%
+  ungroup()
 
 extra_cols <- intersect(c("cdr3a", "cdr3b", "trav", "trbv", "traj", "trbj"), colnames(seu_t@meta.data))
 if (length(extra_cols) > 0) {
@@ -1690,7 +1692,7 @@ summary_rollup <- tibble(
 save_table_safe(summary_rollup, "tcell_summary_rollup.tsv")
 ```
 
-## overview
+# Overview
 ```{r}
 #| label: overview
 overview_tbl <- tibble(
@@ -1728,7 +1730,6 @@ kable(overview_tbl, caption = "High-level overview of GEX–TCR integration.") %
   kable_styling(full_width = FALSE, bootstrap_options = c("striped", "hover", "condensed"))
 ```
 
-## harmonization-figures
 ```{r}
 #| label: harmonization-figures
 if (isTRUE(params$show_barcode_harmonization)) {
@@ -1783,7 +1784,7 @@ if (isTRUE(params$show_barcode_harmonization)) {
 }
 ```
 
-## umap-annotation
+# Cell states on the embedding
 ```{r}
 #| label: umap-annotation
 
@@ -1839,7 +1840,7 @@ save_plot_safe(p_umap_annot, glue("umap_tcells_annotation_numbered.{params$figur
 # save_plot_safe(p_umap_annot, glue("umap_tcells_annotation.{params$figure_format}"), width = 8, height = 6)
 ```
 
-## umap-tcr-positive
+# TCR-positive cells on the embedding
 ```{r}
 #| label: umap-tcr-positive
 p_umap_tcr <- DimPlot(
@@ -1855,7 +1856,7 @@ p_umap_tcr
 save_plot_safe(p_umap_tcr, glue("umap_tcells_has_tcr.{params$figure_format}"), width = 8, height = 6)
 ```
 
-## umap-paired
+# Cells with a paired alpha/beta receptor
 ```{r}
 #| label: umap-paired
 p_umap_paired <- DimPlot(
@@ -1871,7 +1872,7 @@ p_umap_paired
 save_plot_safe(p_umap_paired, glue("umap_tcells_paired_tcr.{params$figure_format}"), width = 8, height = 6)
 ```
 
-## umap-clone-size
+# Clone size on the embedding
 ```{r}
 #| label: umap-clone-size
 p_umap_clone <- FeaturePlot(
@@ -1887,7 +1888,7 @@ p_umap_clone
 save_plot_safe(p_umap_clone, glue("umap_tcells_clone_size.{params$figure_format}"), width = 8, height = 6)
 ```
 
-## pairing-summary
+# Chain pairing summary
 ```{r}
 #| label: pairing-summary
 
@@ -1942,28 +1943,42 @@ if (isTRUE(params$show_pairing_summary)) {
 # }
 ```
 
-## Clonal Homeostasis (Expansion)
+# Clonal expansion homeostasis
 ```{r}
 #| label: clonal-expansion-homeostasis
 #| fig-width: 10
 #| fig-height: 7
 
+# Two things this figure must get right, both of which it previously got wrong:
+#
+#   1. The size class comes from `clone_size_sample`, the clone's cells IN THIS SAMPLE,
+#      not `clone_size`, which is its cohort-wide total.
+#   2. The bar is the share of the sample's TCR+ CELLS held by clones of each class -
+#      the "relative space occupied", which is what clonal homeostasis means. Plotting
+#      the share of CLONES instead inverts the reading: singletons are the large
+#      majority of clonotypes in almost any 10x repertoire while holding a minority of
+#      the cells, so a hyperexpanded sample came out looking unexpanded.
+#
+# n_clones is kept in the hover/table so both views are available.
 homeo_df <- export_cells %>%
-  filter(!is.na(sample), sample != "", !is.na(clone_id), clone_id != "", !is.na(clone_size)) %>%
-  distinct(sample, clone_id, clone_size) %>%
+  filter(!is.na(sample), sample != "", !is.na(clone_id), clone_id != "",
+         !is.na(clone_size_sample), clone_size_sample > 0) %>%
   mutate(
     Expansion_Class = cut(
-      clone_size,
+      clone_size_sample,
       breaks = c(0, 1, 5, 20, 100, Inf),
       labels = c("Rare (1)", "Small (2-5)", "Medium (6-20)", "Large (21-100)", "Hyperexpanded (>100)"),
       right = TRUE
     )
   ) %>%
-  count(sample, Expansion_Class, name = "n_clones") %>%
-  tidyr::complete(sample, Expansion_Class, fill = list(n_clones = 0)) %>%
+  group_by(sample, Expansion_Class) %>%
+  summarise(n_cells = dplyr::n(),
+            n_clones = dplyr::n_distinct(clone_id), .groups = "drop") %>%
+  tidyr::complete(sample, Expansion_Class, fill = list(n_cells = 0, n_clones = 0)) %>%
   group_by(sample) %>%
-  mutate(fraction = n_clones / sum(n_clones)) %>%
+  mutate(fraction = n_cells / sum(n_cells)) %>%
   ungroup()
+save_table_safe(homeo_df, "clonal_homeostasis_by_sample.tsv")
 
 sample_order_df <- homeo_df %>%
   select(sample, Expansion_Class, fraction) %>%
@@ -2007,10 +2022,12 @@ p_homeo <- ggplot(homeo_df, aes(x = sample, y = fraction, fill = Expansion_Class
   ) +
   theme_scratch_pub(params$base_size) +
   labs(
-    title = "Clonal Expansion Homeostasis",
-    y = "Relative Abundance",
+    title = "Clonal expansion homeostasis",
+    subtitle = paste("Share of each sample's TCR+ cells held by clones of each size,",
+                     "sized within the sample"),
+    y = "Share of the sample's TCR+ cells",
     x = "Sample",
-    fill = "Expansion_Class"
+    fill = "Clone size (cells in sample)"
   ) +
   theme(
     axis.text.x = element_text(angle = 45, hjust = 1)
@@ -2027,7 +2044,7 @@ save_plot_safe(
 ```
 
 
-## top-clone-overlays
+# Largest clones on the embedding
 ```{r}
 #| label: top-clone-overlays
 if (isTRUE(params$show_top_clone_umaps)) {
@@ -2055,7 +2072,7 @@ if (isTRUE(params$show_top_clone_umaps)) {
 }
 ```
 
-## clone-rank-abundance
+# Clone rank abundance
 ```{r}
 #| label: clone-rank-abundance
 if (isTRUE(params$show_clone_rank_plot) && nrow(clone_rank_tbl) > 0) {
@@ -2078,7 +2095,7 @@ if (isTRUE(params$show_clone_rank_plot) && nrow(clone_rank_tbl) > 0) {
 }
 ```
 
-## clone-state-heatmap
+# Clone composition by cell state
 ```{r}
 #| label: clone-state-heatmap
 #| fig-width: 12
@@ -2178,7 +2195,7 @@ if (isTRUE(params$show_clone_state_heatmap) && exists("clone_state_tbl") && nrow
 # }
 ```
 
-## screpertoire-figures
+# scRepertoire figures
 ```{r}
 #| label: screpertoire-figures
 
@@ -2360,7 +2377,7 @@ if (isTRUE(params$show_diversity) && exists("export_cells")) {
 # }
 ```
 
-## sample-condition-patient
+# By sample, condition and patient
 ```{r}
 #| label: sample-condition-patient
 show_sample    <- isTRUE(params$show_sample_panels) && (!is.null(sample_col_seu) || "META_SAMPLE" %in% colnames(seu@meta.data))
@@ -2370,7 +2387,7 @@ show_timepoint <- isTRUE(params$show_timepoint_panels) && (!is.null(timepoint_co
 ```
 
 
-## sample-summary-plot
+# Sample summary
 ```{r}
 #| results: asis
 
@@ -2501,7 +2518,7 @@ if (show_sample) {
 # }
 ```
 
-## condition-summary-plot
+# Condition summary
 ```{r}
 #| label: condition-summary-plot
 if (show_condition) {
@@ -2536,9 +2553,8 @@ if (show_condition) {
 }
 ```
 
-## patient-summary-plot
+# Patient summary
 
-## patient-summary-plot
 ```{r}
 #| label: patient-summary-plot
 
@@ -2595,7 +2611,7 @@ if (show_patient && curr_patient_col %in% colnames(export_cells)) {
 }
 ```
 
-## warnings
+# Warnings and caveats
 ```{r}
 #| label: warnings
 warn_tbl <- tibble(
@@ -2651,7 +2667,6 @@ if (!isTRUE(screp_combined_expression_ok) &&
 }
 ```
 
-## session-info
 ```{r}
 #| label: session-info
 writeLines(capture.output(sessionInfo()), file.path(params$outdir, "sessionInfo.tcell_integration.txt"))

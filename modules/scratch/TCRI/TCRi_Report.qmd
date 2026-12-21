@@ -66,6 +66,8 @@ params:
   # Metadata in Seurat / export table
   # ======================================================
   assay_use: "RNA"
+  layer_use: "data"          # falls back to "data", then "counts", if absent from the assay
+  save_h5ad: false           # written into the generated TCRi python as save_h5ad = <this>
   label_col: "predicted_labels"
   sample_col: "META_SAMPLE"
   patient_col: "META_PATIENT"
@@ -170,17 +172,29 @@ params:
   n_steps_kl_warmup: 1000
 ---
 
-# =================================================================
-# * Integrates precomputed TCRi results into the TCR–GEX Seurat object and aligns scores to individual cells through robust cell ID matching.
-# * Generates standardized per-cell, per-annotation, and per-sample summaries of TCRi scores, groups, and clone-associated patterns.
-# * Supports flexible operation across datasets with optional auto-generation of TCRi groups when categorical labels are not provided.
-# * Produces publication-quality visualizations, including embedding overlays, score distributions, annotation-level comparisons, and clone size associations.
-# * Identifies high-TCRi clonotypes and summarizes their phenotypic occupancy and enrichment across annotated T-cell states.
-# * Exports an updated Seurat object plus downstream-ready tables and figures for subsequent modules such as CoNGA, clonotype clustering, and repertoire analysis.
-# =================================================================
+::: {.callout-note collapse="true"}
+## What this report does
+
+* Integrates precomputed TCRi results into the TCR-GEX Seurat object, aligning scores to
+  cells by robust cell-ID matching.
+* Summarises TCRi scores and groups per cell, per annotation and per sample.
+* Creates TCRi groups when none are supplied (see the caveat below).
+* Draws embedding overlays, score distributions, annotation comparisons and the
+  clone-size association.
+* Identifies the clonotypes with the highest share of High-TCRi cells.
+* Exports an updated Seurat object plus tables and figures for the CoNGA, clonotype
+  clustering and repertoire modules.
+
+**What the score is.** The per-cell `tcri_score` written here is `probs.max(axis=1)`: the
+largest of the model's predicted phenotype probabilities. It measures **how confidently a
+cell is assigned to one phenotype**, and it is bounded below by 1/K for K phenotypes, not
+by 0. A fixed cutoff therefore does not mean the same thing on two annotation sets - with
+K = 2 no cell can score below 0.5, so the Low group is empty by construction rather than
+because every cell is confidently assigned. The basis actually used on this run is stated
+under the score distribution.
+:::
 
 
-## setup
 ```{r}
 #| label: setup
 suppressPackageStartupMessages({
@@ -380,10 +394,37 @@ make_tcri_group <- function(score_vec,
   if (bounded_01 || !use_quantile) {
     hi <- high_cutoff
     mid <- mid_cutoff
+    basis <- sprintf("absolute score cutoffs (High >= %.2f, Intermediate >= %.2f)",
+                     hi, mid)
+    # tcri_score is probs.max(axis=1) over K phenotypes, so it CANNOT fall below 1/K.
+    # With K = 2 nothing is under 0.5 and the "Low" class is empty by construction; with
+    # K = 3 it is a sliver. A fixed cutoff therefore means different things on different
+    # annotation sets, and an empty class must not be read as "no low-confidence cells".
+    obs_floor <- min(finite_x, na.rm = TRUE)
+    if (mid <= obs_floor) {
+      basis <- paste0(basis, sprintf(
+        paste("; WARNING: the Intermediate cutoff %.2f is at or below the score's floor",
+              "(lowest observed %.3g = 1/K for K phenotypes), so the Low class is empty",
+              "by construction, not because every cell is confidently assigned"),
+        mid, obs_floor))
+      warning(sprintf(paste("[TCRi] mid_cutoff %.2f <= observed score floor %.3g:",
+                            "the Low group cannot be populated."), mid, obs_floor))
+    }
   } else {
     hi <- as.numeric(quantile(finite_x, probs = high_quantile, na.rm = TRUE))
     mid <- as.numeric(quantile(finite_x, probs = mid_quantile, na.rm = TRUE))
+    basis <- sprintf(paste("cohort quantiles, because the scores are not bounded to [0, 1]",
+                           "(High = top %.0f%%, score >= %.3g; Intermediate >= %.3g)"),
+                     100 * (1 - high_quantile), hi, mid)
   }
+
+  # Which branch ran changes what "High TCRi" MEANS - an absolute threshold in one case, a
+  # cohort-relative rank in the other, where High is ~10% of cells however weak the signal
+  # is. The branch is chosen from the observed range, so a single out-of-range value flips
+  # the definition for the whole cohort. Record it so every figure and table that says
+  # "High" can state which was used instead of leaving the reader to assume.
+  assign("TCRI_GROUP_BASIS", basis, envir = globalenv())
+  message(sprintf("[TCRi] groups assigned by %s", basis))
 
   dplyr::case_when(
     is.na(x) ~ NA_character_,
@@ -394,7 +435,12 @@ make_tcri_group <- function(score_vec,
 }
 
 compute_group_enrichment <- function(df, group_col, label_col, min_cells = 5) {
-  df %>%
+  # frac_in_group alone is COMPOSITION, not enrichment: a state that makes up 60% of the
+  # High group may simply be 60% of all cells. log2_oe compares each cell count with what
+  # independence of group and label would give (group_total * label_total / grand_total),
+  # so 0 means "exactly as common here as everywhere" and only a value away from 0 is an
+  # over- or under-representation.
+  out <- df %>%
     filter(!is.na(.data[[group_col]]), !is.na(.data[[label_col]])) %>%
     count(.data[[group_col]], .data[[label_col]], name = "n") %>%
     group_by(.data[[group_col]]) %>%
@@ -402,7 +448,11 @@ compute_group_enrichment <- function(df, group_col, label_col, min_cells = 5) {
     ungroup() %>%
     group_by(.data[[label_col]]) %>%
     mutate(label_total = sum(n), frac_in_label = n / label_total) %>%
-    ungroup() %>%
+    ungroup()
+  grand <- sum(out$n)
+  out %>%
+    mutate(expected_n = group_total * label_total / grand,
+           log2_oe    = log2((n + 0.5) / (expected_n + 0.5))) %>%
     filter(n >= min_cells)
 }
 
@@ -492,7 +542,6 @@ safe_percent <- function(x, denom) ifelse(denom > 0, x / denom, NA_real_)
 
 ```
 
-## load-and-resolve
 ```{r}
 #| label: load-and-resolve
 stopifnot(file.exists(params$seurat_rds))
@@ -604,7 +653,6 @@ print(list(
 # ))
 ```
 
-## subset-and-embeddin
 ```{r}
 #| label: subset-and-embedding
 if (isTRUE(params$subset_to_tcr_positive)) {
@@ -635,7 +683,6 @@ if (!(reduction_to_use %in% names(seu@reductions))) {
 }
 ```
 
-## prepare-tcri-inputs
 ```{r}
 #| label: prepare-tcri-inputs
 assay_use <- sanitize_param_string(params$assay_use)
@@ -931,7 +978,6 @@ print(colSums(!is.na(obs_df[, c("sample", "patient", "condition", "timepoint", "
 
 ```
 
-# run-tcri
 ```{r}
 #| label: run-tcri
 
@@ -1169,7 +1215,6 @@ if (!file.exists(scores_file)) {
 }
 ```
 
-# merge-back-into-seurat
 ```{r}
 #| label: merge-back-into-seurat
 tcri_scores <- fread(scores_file) %>% as.data.frame()
@@ -1208,7 +1253,6 @@ save_table_safe(tcri_scores, "tcri_scores.tsv")
 ```
 
 
-## build-export
 ```{r}
 #| label: build-export
 embed_df <- as.data.frame(Embeddings(seu, reduction_to_use)) %>%
@@ -1282,7 +1326,6 @@ save_table_safe(export_cells, "tcri_export_cells.tsv")
 ```
 
 
-## summary tables
 ```{r}
 #| label: summary-tables
 summary_rollup <- tibble(
@@ -1414,7 +1457,7 @@ group_annotation_enrichment <- compute_group_enrichment(
 save_table_safe(group_annotation_enrichment, "tcri_group_annotation_enrichment.tsv")
 ```
 
-## overview
+# Overview
 ```{r}
 #| label: overview
 kable(summary_rollup, caption = "High-level overview of TCRi analysis.") %>%
@@ -1431,7 +1474,12 @@ if (isTRUE(params$show_density_plot)) {
     geom_density(fill = "steelblue", alpha = 0.5, linewidth = 0.8) +
     labs(
       title = "Distribution of TCRi scores",
-      subtitle = "Per-cell TCRi score defined as max predicted phenotype probability.",
+      subtitle = paste0(
+        "Per-cell score = the largest of the model's predicted phenotype probabilities, ",
+        "so it measures how confidently the cell is assigned to one state and is bounded ",
+        "below by 1/(number of phenotypes), not by 0. Groups: ",
+        if (exists("TCRI_GROUP_BASIS")) TCRI_GROUP_BASIS else "see TCRi group composition",
+        "."),
       x = "TCRi score",
       y = "Density"
     ) +
@@ -1442,7 +1490,7 @@ if (isTRUE(params$show_density_plot)) {
 }
 ```
 
-## tcri-feature-plot
+# TCRi score on the embedding
 ```{r}
 #| label: feature-plot
 if (isTRUE(params$show_feature_plot)) {
@@ -1460,7 +1508,7 @@ if (isTRUE(params$show_feature_plot)) {
 }
 ```
 
-# tcri-group-umap
+# TCRi groups on the embedding
 ```{r}
 #| label: group-umap
 if (isTRUE(params$show_group_umap)) {
@@ -1509,7 +1557,7 @@ if (isTRUE(params$show_violin_by_annotation)) {
 
 ```
 
-# boxplots-by-group TCRi by sample / condition / patient / timepoint
+# TCRi by sample, condition, patient and timepoint
 ```{r}
 #| label: boxplots-by-group
 plot_box_by_group <- function(df, group_col, title_txt, filename) {
@@ -1569,7 +1617,7 @@ if (isTRUE(params$show_boxplots_by_timepoint) && any(!is.na(export_cells$timepoi
 }
 ```
 
-## TCRi and clone size
+# TCRi and clone size
 ```{r}
 #| label: score-vs-clone-size
 if (isTRUE(params$show_score_vs_clone_size)) {
@@ -1677,23 +1725,26 @@ if (isTRUE(params$show_high_tcri_clone_heatmap) && nrow(high_tcri_clone_summary)
 # }
 ```
 
-## TCRi group enrichment across annotations
+# TCRi group enrichment across annotations
 ```{r}
 #| label: annotation-enrichment
-if (isTRUE(params$show_annotation_enrichment) && nrow(group_annotation_enrichment) > 0) {
+if (isTRUE(params$show_high_tcri_annotation_enrichment) && nrow(group_annotation_enrichment) > 0) {
   enrich_plot_df <- group_annotation_enrichment %>%
     filter(!is.na(tcri_group), !is.na(annot)) %>%
-    mutate(annot = fct_reorder(annot, frac_in_group, .fun = max))
+    mutate(annot = fct_reorder(annot, log2_oe, .fun = max))
 
-  p_enrich <- ggplot(enrich_plot_df, aes(x = annot, y = frac_in_group, fill = tcri_group)) +
+  p_enrich <- ggplot(enrich_plot_df, aes(x = annot, y = log2_oe, fill = tcri_group)) +
     geom_col(position = "dodge") +
+    geom_hline(yintercept = 0, linewidth = 0.4, colour = "grey30") +
     coord_flip() +
-    scale_y_continuous(labels = percent_format(accuracy = 1)) +
     labs(
-      title = "Annotation enrichment across TCRi groups",
-      subtitle = "Fraction of each TCRi group represented by each annotation.",
+      title = "Cell-state enrichment across TCRi groups",
+      subtitle = paste("log2 observed / expected cells per state and TCRi group.",
+                       "0 = as common in this group as in the cohort;",
+                       "above 0 = over-represented. Bars need >=",
+                       "5 cells. Hover/table gives the raw counts."),
       x = NULL,
-      y = "Fraction within TCRi group",
+      y = "log2 (observed / expected cells)",
       fill = "TCRi group"
     ) +
     theme_scratch_pub(params$base_size)
@@ -1706,21 +1757,34 @@ if (isTRUE(params$show_annotation_enrichment) && nrow(group_annotation_enrichmen
 # Summary tables
 ```{r}
 #| label: summary-tables-display
-kable(tcri_group_summary, caption = "TCRi group composition.") %>%
-  kable_styling(full_width = FALSE, bootstrap_options = c("striped", "hover", "condensed"))
+# One guarded top-level expression per table, never a single `if { ... }` wrapping all
+# three: knitr auto-prints each visible TOP-LEVEL expression of a chunk, but a braced
+# block yields only its last value, so grouping them would silently drop the first two.
+show_tbl <- isTRUE(params$show_summary_tables)
 
-kable(annotation_tcri_summary %>% slice_head(n = params$top_n_states_table),
-      caption = "Top annotations ranked by mean TCRi score.") %>%
-  kable_styling(full_width = TRUE, bootstrap_options = c("striped", "hover", "condensed", "responsive"))
+if (show_tbl)
+  kable(tcri_group_summary, caption = "TCRi group composition.") %>%
+    kable_styling(full_width = FALSE, bootstrap_options = c("striped", "hover", "condensed"))
 
-if (nrow(high_tcri_clone_summary) > 0) {
-  kable(high_tcri_clone_summary,
-        caption = "Top clonotypes enriched for high TCRi scores.") %>%
+if (show_tbl)
+  kable(annotation_tcri_summary %>% slice_head(n = params$top_n_states_table),
+        caption = "Top annotations ranked by mean TCRi score.") %>%
     kable_styling(full_width = TRUE, bootstrap_options = c("striped", "hover", "condensed", "responsive"))
-}
+
+# Ranked by frac_high (the share of the clone's cells in the High group), with no test
+# against a background - so "ranked by", not "enriched for". The caption names the
+# small-clone artefact this ranking has: at min_clone_size_for_assoc = 2 a two-cell clone
+# with both cells High scores frac_high = 1.0 and outranks a 200-cell clone at 0.8.
+if (show_tbl && nrow(high_tcri_clone_summary) > 0)
+  kable(high_tcri_clone_summary,
+        caption = glue("Clonotypes ranked by the share of their cells in the High TCRi group ",
+                       "(frac_high), then mean score, then clone size. No enrichment test is ",
+                       "applied: read frac_high together with n_cells, since a clone of only ",
+                       "{params$min_clone_size_for_assoc} cells can reach frac_high = 1.")) %>%
+    kable_styling(full_width = TRUE, bootstrap_options = c("striped", "hover", "condensed", "responsive"))
 ```
 
-# warnings
+# Warnings and caveats
 ```{r}
 #| label: warnings
 condition_missing <- is.null(condition_col_export) || all(is.na(export_cells$condition))
@@ -1772,7 +1836,6 @@ if (nrow(warn_tbl) == 0) {
 
 ```
 
-# session-info
 ```{r}
 #| label: session-info
 

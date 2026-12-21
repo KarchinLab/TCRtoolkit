@@ -102,6 +102,12 @@ params:
   show_cluster_umap: true
   show_violin_by_annotation: true
   show_boxplots_by_sample: true
+  # Read by the "CoNGA by sample / condition / patient / timepoint" chunk. Without these
+  # three declared, isTRUE(params$...) was isTRUE(NULL) = FALSE and the heading promised
+  # four breakdowns while only the sample one was ever drawn.
+  show_boxplots_by_condition: true
+  show_boxplots_by_patient: true
+  show_boxplots_by_timepoint: true
   show_cluster_composition: true
   show_cluster_annotation_heatmap: true
   show_cluster_sample_heatmap: true
@@ -118,17 +124,26 @@ params:
 ---
 
 
-# ===================================================================
-# 1. exports Seurat GEX in a CoNGA-readable format
-# 2. runs `setup_10x_for_conga.py`
-# 3. runs `run_conga.py`
-# 4. reads the real `*_final.h5ad`
-# 5. extracts actual CoNGA outputs
-# 6. merges them back into Seurat
-# ===================================================================
+::: {.callout-note collapse="true"}
+## What this report does
+
+1. Exports the Seurat GEX object in a CoNGA-readable format.
+2. Runs `setup_10x_for_conga.py`.
+3. Runs `run_conga.py`.
+4. Reads the resulting `*_final.h5ad`.
+5. Extracts the CoNGA outputs (scores, GEX and TCR cluster labels, invariant-cell flags).
+6. Merges them back into the Seurat object.
+
+CoNGA (Schattgen *et al.*, *Nature Biotechnology* 2022,
+[doi:10.1038/s41587-021-00989-2](https://doi.org/10.1038/s41587-021-00989-2)) builds two
+neighbour graphs over clonotypes, one from gene expression and one from receptor
+similarity, and looks for clonotypes whose neighbours in the two graphs overlap more than
+chance allows. The **CoNGA score** is a Bonferroni-adjusted p-value for that overlap, so a
+score **below 1 is a hit and lower is stronger**. It is not a similarity or a strength on a
+0-1 scale, and it must not be averaged or fitted as though it were.
+:::
 
 
-# setup
 ```{r}
 #| label: setup
 suppressPackageStartupMessages({
@@ -316,7 +331,6 @@ choose_col <- function(df, primary = NULL, fallback = NULL) {
 
 ```
 
-# load-and-resolve
 ```{r}
 #| label: load-and-resolve
 
@@ -407,7 +421,6 @@ print(list(
 # if (is.null(paired_tcr_col)) stop("Could not resolve paired_tcr column.")
 ```
 
-# export-gex-for-conga
 ```{r}
 #| label: export-gex-for-conga
 message("Exporting GEX matrix in 10X format (Manual Method)...")
@@ -461,7 +474,6 @@ message(glue("GEX successfully exported to: {gex_dir}"))
 
 ```
 
-# prepare-conga-input
 ```{r}
 #| label: prepare-conga-input
 
@@ -605,7 +617,6 @@ message(glue(
 ))
 ```
 
-# run-conga
 ```{r}
 #| label: run-conga
 
@@ -816,7 +827,6 @@ if (run_status != 0L || !file.exists(final_h5ad)) {
 ```
 
 
-# extract-conga-results
 ```{r}
 #| label: extract-conga-results
 reticulate::use_python(params$conga_python_bin, required = TRUE)
@@ -899,7 +909,6 @@ edges.to_csv(out_edges, sep='\\t', index=False)
 ")
 ```
 
-# merge-conga-into-seurat
 ```{r}
 #| label: merge-conga-into-seurat
 conga_tbl <- fread(file.path(params$outdir, params$tables_dir, "conga_results.tsv")) %>% as.data.frame()
@@ -938,7 +947,6 @@ save_rds_safe(seu, "seurat_with_CoNGA.rds")
 save_table_safe(conga_clone_tbl, "conga_clone_level_results.tsv")
 ```
 
-# ensure-embedding
 ```{r}
 #| label: ensure-embedding
 reduction_to_use <- params$reduction_use
@@ -955,7 +963,6 @@ if (!(reduction_to_use %in% names(seu@reductions))) {
 }
 ```
 
-# build-export
 ```{r}
 #| label: build-export
 
@@ -1056,7 +1063,6 @@ merge_diagnostics <- tibble(
 save_table_safe(merge_diagnostics, "conga_merge_diagnostics.tsv")
 ```
 
-# summary-tables
 ```{r}
 #| label: summary-tables
 
@@ -1232,14 +1238,14 @@ save_table_safe(tcri_conga_assoc_tbl, "tcri_conga_association.tsv")
 
 ```
 
-# overview
+# Overview
 ```{r}
 #| label: overview
 kable(summary_rollup, caption = "High-level overview of CoNGA analysis.") %>%
   kable_styling(full_width = FALSE, bootstrap_options = c("striped", "hover", "condensed"))
 ```
 
-# CoNGA score distributions density-plot
+# CoNGA score distribution
 ```{r}
 #| label: density-plot
 if (isTRUE(params$show_density_plot) && any(!is.na(export_cells$conga_score))) {
@@ -1277,7 +1283,7 @@ if (isTRUE(params$show_feature_plot) && any(!is.na(export_cells$conga_score))) {
 }
 ```
 
-# conga-cluster-umap
+# CoNGA clusters on the embedding
 ```{r}
 #| label: conga-cluster-umap
 if (isTRUE(params$show_cluster_umap) && any(!is.na(export_cells$conga_gex_cluster))) {
@@ -1320,7 +1326,7 @@ if (isTRUE(params$show_violin_by_annotation) && any(!is.na(export_cells$conga_sc
 }
 ```
 
-# CoNGA by sample / condition / patient / timepoint
+# CoNGA by sample, condition, patient and timepoint
 ```{r}
 #| label: boxplots-by-group
 if (isTRUE(params$show_boxplots_by_sample) && any(!is.na(export_cells$sample))) {
@@ -1337,7 +1343,7 @@ if (isTRUE(params$show_boxplots_by_timepoint) && any(!is.na(export_cells$timepoi
 }
 ```
 
-# cluster-composition
+# Cluster composition
 ```{r}
 #| label: cluster-composition
 if (isTRUE(params$show_cluster_composition) && nrow(cluster_summary) > 0) {
@@ -1360,7 +1366,7 @@ if (isTRUE(params$show_cluster_composition) && nrow(cluster_summary) > 0) {
 }
 ```
 
-# cluster heatmaps
+# Cluster heatmaps
 ```{r}
 #| label: annotation-heatmap
 if (isTRUE(params$show_cluster_annotation_heatmap) && nrow(cluster_annotation_tbl) > 0) {
@@ -1451,7 +1457,7 @@ if (isTRUE(params$show_cluster_annotation_heatmap) && nrow(cluster_annotation_tb
 # }
 ```
 
-# sample heatmaps
+# Cluster composition by sample
 ```{r}
 #| label: sample-heatmap
 if (isTRUE(params$show_cluster_sample_heatmap) && nrow(cluster_sample_tbl) > 0) {
@@ -1488,15 +1494,33 @@ if (isTRUE(params$show_cluster_sample_heatmap) && nrow(cluster_sample_tbl) > 0) 
 ```{r}
 #| label: tcri-vs-conga-assoc-plot
 if (isTRUE(params$show_tcri_vs_conga) && any(!is.na(export_cells$tcri_score)) && any(!is.na(export_cells$conga_score))) {
-  p_assoc <- export_cells %>%
-    filter(!is.na(tcri_score), !is.na(conga_score)) %>%
+  # conga_score is a Bonferroni-ADJUSTED P-VALUE, not a continuous strength: it piles up
+  # at the non-hit ceiling and all of its meaning is at the low end. A least-squares line
+  # through that is dominated by the ceiling and implies a tested linear relationship that
+  # was never tested, so the fit is replaced by a log10 y-axis, the hit threshold drawn
+  # explicitly, and a Spearman rho (rank-based, so the ceiling does not drive it) printed
+  # in the subtitle. Lower on this axis = stronger hit.
+  .assoc_df <- export_cells %>%
+    filter(!is.na(tcri_score), !is.na(conga_score), conga_score > 0)
+  .rho <- suppressWarnings(stats::cor(.assoc_df$tcri_score, .assoc_df$conga_score,
+                                      method = "spearman", use = "complete.obs"))
+  .ct <- suppressWarnings(try(stats::cor.test(.assoc_df$tcri_score, .assoc_df$conga_score,
+                                              method = "spearman"), silent = TRUE))
+  .ptxt <- if (inherits(.ct, "try-error") || is.null(.ct$p.value)) "p n/a"
+           else if (.ct$p.value < 2.2e-16) "p < 2.2e-16" else sprintf("p = %.3g", .ct$p.value)
+  p_assoc <- .assoc_df %>%
     ggplot(aes(x = tcri_score, y = conga_score)) +
     geom_point(alpha = 0.35, size = 1.1) +
-    geom_smooth(method = "lm", se = TRUE, color = "firebrick") +
+    geom_hline(yintercept = 1, linetype = "dashed", colour = "firebrick") +
+    scale_y_log10() +
     labs(
-      title = "Association: TCRi vs CoNGA scores",
+      title = "TCRi score against CoNGA score",
+      subtitle = sprintf(paste("CoNGA score is a Bonferroni-adjusted p-value on a log axis;",
+                               "below the dashed line (< 1) is a hit, lower is stronger.",
+                               "Spearman rho = %.3f, %s, n = %s cells."),
+                         .rho, .ptxt, format(nrow(.assoc_df), big.mark = ",")),
       x = "TCRi score",
-      y = "CoNGA score"
+      y = "CoNGA score (adjusted p, log scale)"
     ) +
     theme_scratch_pub(params$base_size)
 
@@ -1506,19 +1530,30 @@ if (isTRUE(params$show_tcri_vs_conga) && any(!is.na(export_cells$tcri_score)) &&
 ```
 
 
-# clone-size-vs-conga-plot
+# Clone size and CoNGA score
 ```{r}
 #| label: clone-size-vs-conga-plot
 if (any(!is.na(export_cells$clone_size)) && any(!is.na(export_cells$conga_score))) {
-  p_size_conga <- export_cells %>%
-    filter(!is.na(clone_size), !is.na(conga_score)) %>%
+  # Same correction as the TCRi/CoNGA panel: no least-squares line through adjusted
+  # p-values, log y-axis, hit threshold drawn, rank correlation reported.
+  .size_df <- export_cells %>%
+    filter(!is.na(clone_size), clone_size > 0, !is.na(conga_score), conga_score > 0)
+  .rho_sz <- suppressWarnings(stats::cor(log10(.size_df$clone_size), .size_df$conga_score,
+                                         method = "spearman", use = "complete.obs"))
+  p_size_conga <- .size_df %>%
     ggplot(aes(x = log10(clone_size), y = conga_score)) +
     geom_point(alpha = 0.2, size = 1) +
-    geom_smooth(method = "lm", color = "darkblue") +
+    geom_hline(yintercept = 1, linetype = "dashed", colour = "firebrick") +
+    scale_y_log10() +
     labs(
-      title = "Clone Size vs CoNGA score",
-      x = "log10(Clone Size)",
-      y = "CoNGA score"
+      title = "Clone size against CoNGA score",
+      subtitle = sprintf(paste("Below the dashed line (< 1) is a CoNGA hit, lower is",
+                               "stronger. Spearman rho = %.3f, n = %s cells. Larger clones",
+                               "are easier to call as hits, so some association is expected",
+                               "from power alone."),
+                         .rho_sz, format(nrow(.size_df), big.mark = ",")),
+      x = "log10(clone size, cells)",
+      y = "CoNGA score (adjusted p, log scale)"
     ) +
     theme_scratch_pub(params$base_size)
 
@@ -1527,7 +1562,7 @@ if (any(!is.na(export_cells$clone_size)) && any(!is.na(export_cells$conga_score)
 }
 ```
 
-# tcri-conga-association-summary
+# TCRi and CoNGA association table
 ```{r}
 #| label: tcri-conga-association-summary
 
@@ -1672,7 +1707,7 @@ if (isTRUE(params$show_summary_tables)) {
 
 ```
 
-# warnings
+# Warnings and caveats
 ```{r}
 #| label: warnings
 
@@ -1754,7 +1789,6 @@ if (nrow(warn_tbl) == 0) {
 # }
 ```
 
-# session-info
 ```{r}
 #| label: session-info
 writeLines(capture.output(sessionInfo()), file.path(params$outdir, "sessionInfo.conga.txt"))
