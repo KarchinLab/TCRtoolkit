@@ -50,5 +50,5 @@ else:
 ```
 
 **Table `{python} tab_no()`. Most shared clonotypes**, ordered by the number of samples they occur in. Clonotypes
-shared between patients are usually public sequences with a high generation probability (see
-the convergent-selection plot above); those shared only within one patient are persistent clones.
+shared between patients are usually public sequences with a high generation probability, which is
+what @sec-selection tests directly; those shared only within one patient are persistent clones.

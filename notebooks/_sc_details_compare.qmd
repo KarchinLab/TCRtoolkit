@@ -238,9 +238,15 @@ def _track(p, kind):
     # Frequency in every sample the patient HAS (absent -> 0), never in samples it lacks.
     tot = d.groupby('sample').size()
     grid = pd.MultiIndex.from_product([tot.index, clones], names=['sample', 'clone_id']).to_frame(index=False)
-    cnt = d[d['clone_id'].isin(clones)].groupby(['sample', 'clone_id']).agg(
-        cells=('cell_id', 'size'), state=('annot', lambda s: s.value_counts().index[0])).reset_index()
-    g = grid.merge(cnt, on=['sample', 'clone_id'], how='left').fillna({'cells': 0, 'state': '—'})
+    # The dominant cell state is only worth reporting when there is more than one state to
+    # be dominant over: on a VDJ-only run every cell is "Unannotated", and a hover reading
+    # "state: Unannotated" on every point promises information the run does not have.
+    _agg = {'cells': ('cell_id', 'size')}
+    if sc_has_annot:
+        _agg['state'] = ('annot', lambda s: s.value_counts().index[0])
+    cnt = d[d['clone_id'].isin(clones)].groupby(['sample', 'clone_id']).agg(**_agg).reset_index()
+    g = grid.merge(cnt, on=['sample', 'clone_id'], how='left').fillna(
+        {'cells': 0, 'state': '—'} if sc_has_annot else {'cells': 0})
     g['freq'] = g['cells'] / g['sample'].map(tot)
     g = g.merge(sc_meta[['base_sample', 'tp_rank', 'tp_label', 'origin']].rename(columns={'base_sample': 'sample'}),
                 on='sample', how='left')
@@ -258,7 +264,8 @@ def _track(p, kind):
                 x=cd['tp_rank'], y=cd['freq'], mode='lines+markers', name=lab, legendgroup=lab,
                 showlegend=j == 0, line=dict(color=pal[k % len(pal)]), marker=dict(size=8),
                 hovertext=(lab + '<br>' + cd['tp_label'] + ' · ' + o + '<br>' + cd['cells'].astype(int).astype(str)
-                           + ' cells (' + (100 * cd['freq']).round(2).astype(str) + '%)<br>state: ' + cd['state']),
+                           + ' cells (' + (100 * cd['freq']).round(2).astype(str) + '%)'
+                           + ('<br>state: ' + cd['state'] if sc_has_annot else '')),
                 hoverinfo='text'), row=1, col=j + 1)
     fig.update_xaxes(tickmode='array', tickvals=list(range(len(sc_tp_order))), ticktext=sc_tp_order,
                      range=[-0.5, max(len(sc_tp_order) - 0.5, 0.5)])
@@ -289,4 +296,4 @@ else:
 
     sc_patient_tabs(_track_tabs)
 ```
-**Figure `{python} fig_no()`. Individual clones across a patient's samples.** One line per clone, showing its share of the sample's TCR+ cells at each sampled timepoint, with one panel per compartment. A clone not detected in a collected sample is drawn at 0. Timepoints with no sample are skipped, never drawn as 0. Hovering a point gives the clone's dominant cell state in that sample. The tabs select which clones are followed (see *Which clones are shown* above): up to 10 of the patient's largest expanded clones, its strongest CoNGA hits, or the clones with most High-TCRi cells, each chosen from all the patient's cells pooled. Clones that persist across timepoints and appear in both blood and tissue are the most robust candidates for follow-up.
+**Figure `{python} fig_no()`. Individual clones across a patient's samples.** One line per clone, showing its share of the sample's TCR+ cells at each sampled timepoint, with one panel per compartment. A clone not detected in a collected sample is drawn at 0. Timepoints with no sample are skipped, never drawn as 0. `{python} ("Hovering a point gives the clone's dominant cell state in that sample." if sc_has_annot else "This run carries no cell-state annotation, so the hover reports cell counts only.")` The tabs select which clones are followed (see *Which clones are shown* above): up to 10 of the patient's largest expanded clones, its strongest CoNGA hits, or the clones with most High-TCRi cells, each chosen from all the patient's cells pooled. Clones that persist across timepoints and appear in both blood and tissue are the most robust candidates for follow-up.

@@ -164,7 +164,7 @@ repertoire. These indices quantify that skew.
 |---|---|---|---|
 | **Shannon entropy** $H = -\sum p_i \ln p_i$ | How hard is it to predict the clone of a random cell? | A few clones dominate | Many clones of similar size |
 | **Inverse Simpson** $1/D = 1/\sum p_i^2$ | How many clones effectively matter? | Behaves like a handful of clones | Many effectively equal clones |
-| **Gini coefficient** (0–1) | How unequal are clone sizes? Normalised, so robust to depth | Even, resting repertoire | Expanded; > 0.8 is oligoclonal |
+| **Gini coefficient** (0–1) | How unequal are clone sizes? Scale-free, but **not** depth-free | Even, resting repertoire | Clone sizes very unequal |
 | **Hill numbers** $^qD = (\sum p_i^q)^{1/(1-q)}$ | Effective number of clones at sensitivity $q$ | | $q=0$ richness, $q=1$ $e^H$, $q=2$ inverse Simpson |
 
 $p_i$ is the frequency of clone $i$. Compare $1/D$ with richness: 5,000 clones with $1/D = 1.2$
@@ -632,9 +632,13 @@ interval. Bottom: individual samples.
 
 ### Evenness Check (Gini vs Shannon)
 
-The two should be strongly negatively correlated. Polyclonal samples sit bottom-right (high
-$H$, low Gini) and expanded ones top-left. Bottom-left (low diversity yet low inequality)
-usually means undersampling; top-right is implausible for T-cell data.
+Gini and Shannon answer different questions, and in this cohort they are **not** negatively
+correlated: across the 41 samples the rank correlation between them is ~0.0, because both rise
+with how deeply a sample was sequenced (Gini vs receptor count $\rho \approx 0.6$, Shannon vs
+receptor count $\rho \approx 0.8$). Read the plot for its shape, not against an expected
+diagonal: a sample far from the cohort's own cloud is the thing worth checking, and the first
+explanation to rule out is library size, not biology. No corner of this plot is impossible —
+a deep, heavy-tailed repertoire genuinely sits top-right (high $H$ *and* high Gini).
 
 ```{python}
 #| output: asis
@@ -786,9 +790,14 @@ print("\n")
 
 ### Gini Coefficient vs. Effective Clones
 
-Normally inversely related. High Gini (> 0.8) with many effective clones (> 1,000) is
-mathematically implausible. A baseline blood sample with high Gini and few effective clones is
-a red flag unless a blood malignancy is known.
+Broadly inversely related *within* a comparable sequencing depth, because Gini measures the
+inequality of clone sizes while $1/D$ counts how many clones carry the mass. The two are not
+mutually exclusive at the extremes: a deep repertoire with a heavy tail can reach Gini > 0.9
+and still hold thousands of effective clones (a log-normal of $10^6$ clones gives Gini ~0.92
+with $1/D \approx 2{,}800$), so a point in that region is a deeply sequenced sample, not an
+error. What *is* worth questioning is a **shallow** sample claiming both, and a baseline blood
+sample with high Gini and few effective clones, which is unexpected unless a blood malignancy
+is known. Check the receptor count before reading either as biology.
 
 ```{python}
 #| output: asis
@@ -1023,9 +1032,14 @@ else:
 ## Average productive CDR3 Length {#sec-cdr3-len}
 
 Mean CDR3 amino-acid length per sample and chain, then the distribution over all data (every
-sample pooled). Polyclonal repertoires are near-Gaussian, centred around 14–15 aa for TRB. A
-sharp single-length peak in a sample not expected to be expanded suggests PCR bias; many very
-short (< 5 aa) or long (> 30 aa) CDR3s suggest misalignment or primer artefacts.
+sample pooled). Read each sample against **the cohort's own pooled distribution below**, not
+against a published figure: what counts as a normal length depends on the chain, the species
+and, importantly, the convention — Cell Ranger reports the *junction*, which includes the
+conserved C and F/W and so runs two residues longer than the IMGT CDR3, while bulk callers
+differ. A polyclonal repertoire gives a single broad mode; a sharp single-length spike in a
+sample not expected to be expanded suggests PCR bias or one dominant clone, and a tail of very
+short (< 5 aa) sequences suggests misalignment. Lengths of 40 aa and over are excluded from
+these figures as calling artefacts.
 
 ```{python}
 #| output: asis

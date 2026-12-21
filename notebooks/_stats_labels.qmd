@@ -21,6 +21,7 @@
 #                      the evidence.
 
 from itertools import combinations as _tcrtk_combinations
+from math import comb as _tcrtk_comb
 
 import numpy as _tcrtk_np
 from scipy.stats import kruskal as _tcrtk_kruskal, mannwhitneyu as _tcrtk_mwu
@@ -168,8 +169,14 @@ def tcrtk_group_stats(data, x_col, y_col, categories=None, min_n=3):
       omnibus   {'H': float, 'p': float, 'k': int} or None when < 2 usable groups
       pairs     [{'a','b','p','q','n_a','n_b','stars'}, ...] sorted by q
 
-    min_n is the smallest group that is tested at all; a Mann-Whitney on two samples
-    cannot reach p < 0.05 two-sided, so testing it only adds to the correction burden.
+    min_n is the smallest group that is tested at all. A pair that cannot reach q < 0.05
+    however the values fall is dropped before correction rather than after: the smallest
+    two-sided *exact* Mann-Whitney p-value for n_a vs n_b is 2 / C(n_a + n_b, n_a), so 2v2
+    bottoms out at 0.33, 3v3 at 0.10 and 3v4 at 0.057 - all above 0.05 before any
+    correction. Leaving them in would only enlarge the BH denominator and make the
+    testable pairs harder to call. With ties scipy falls back to the normal
+    approximation, which can return a smaller p-value than the exact test can support at
+    these sizes; that is a reason to drop such a pair, not to trust it.
     """
     series = data[[x_col, y_col]].dropna()
     if series.empty:
@@ -196,6 +203,11 @@ def tcrtk_group_stats(data, x_col, y_col, categories=None, min_n=3):
 
     raw = []
     for a, b in _tcrtk_combinations(testable, 2):
+        # Skip pairs whose best attainable two-sided p-value is already above 0.05 (see
+        # the min_n note above): they can never be drawn, and counting them in the BH
+        # family penalises the pairs that can.
+        if 2.0 / _tcrtk_comb(len(grouped[a]) + len(grouped[b]), len(grouped[a])) > 0.05:
+            continue
         try:
             _, p = _tcrtk_mwu(grouped[a], grouped[b], alternative="two-sided")
         except ValueError:
@@ -227,8 +239,15 @@ def tcrtk_stats_subtitle(stats):
         return f"<sub>{sizes} · not testable (too few samples per group, or no variation)</sub>"
     p = omnibus["p"]
     p_txt = "p < 0.001" if p < 0.001 else f"p = {p:.3g}"
+    # A significant omnibus with no bracket drawn needs explaining: either no pair was
+    # large enough to be callable at all, or none survived correction. Saying which stops
+    # the reader reading a bracket-free figure as "no difference".
+    if not stats.get("pairs"):
+        pair_txt = "no pair large enough for a callable pairwise test"
+    else:
+        pair_txt = "pairwise Mann-Whitney, BH-corrected"
     return (f"<sub>Kruskal-Wallis across {omnibus['k']} groups: {p_txt}"
-            f" · {sizes} · pairwise Mann-Whitney, BH-corrected</sub>")
+            f" · {sizes} · {pair_txt}</sub>")
 
 
 def tcrtk_annotate_significance(fig, stats, data, y_col, categories, max_brackets=6):
