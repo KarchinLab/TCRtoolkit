@@ -314,6 +314,52 @@ if (have(smp_stats) && all(c("clonality", "num_TCRs") %in% names(smp_stats))) {
 }
 ```
 
+```{r}
+#| label: step-sample-rarefaction-caveat
+#| output: asis
+# A sample holding fewer receptors than the common depth cannot be subsampled to it, so
+# REPERTOIRE_METRICS returns its OBSERVED values in the rare_* columns and sets
+# rarefied = FALSE. That is a reasonable thing for the table to do - the row stays - but it
+# means the column labelled "rarefied to common depth" does not hold a depth-normalised
+# value for those samples, and `results/README.md` tells the reader to use exactly those
+# columns for comparisons across samples. Name the samples here rather than leave the
+# substitution to be discovered: an un-rarefied value sitting in a rarefied column is a
+# number that is not what its label says, and it must be left out of a depth-controlled
+# comparison instead of being read as one.
+if (have(smp_stats) && all(c("rarefied", "rare_depth") %in% names(smp_stats))) {
+  rf <- tolower(trimws(as.character(smp_stats$rarefied)))
+  below <- which(rf %in% c("false", "f", "0", "no"))
+  depth <- suppressWarnings(as.numeric(smp_stats$rare_depth))
+  depth <- depth[is.finite(depth)]
+  depth <- if (length(depth)) depth[1] else NA_real_
+  if (length(below) && is.finite(depth)) {
+    nTCR <- suppressWarnings(as.numeric(smp_stats$num_TCRs))
+    cat(note_html(sprintf(
+      paste0("**%d of %d samples hold no more receptors than the common depth of %s",
+             " and could not be subsampled to it.** For those samples every `rare_*`",
+             " column carries the sample's *observed* value unchanged - not a",
+             " depth-normalised one - and `rarefied` is `FALSE` in `sample_stats.csv`",
+             " and `results/samples.tsv`. Leave them out of any comparison that reads",
+             " the rarefied metrics: against a sample genuinely held to %s receptors",
+             " they are not like for like. Their observed columns are unaffected and",
+             " remain the right way to describe each one on its own."),
+      length(below), nrow(smp_stats), fmt_n(depth), fmt_n(depth))))
+    tbl <- data.frame(
+      Sample = as.character(smp_stats$sample)[below],
+      Receptors = nTCR[below],
+      `Short of depth by` = pmax(0, depth - nTCR[below]),
+      `Clones (observed)` = suppressWarnings(as.numeric(smp_stats$num_clones))[below],
+      check.names = FALSE, stringsAsFactors = FALSE)
+    tbl <- tbl[order(tbl$Receptors), , drop = FALSE]
+    # emit_widget, not print(): inside an asis chunk a printed widget writes its HTML
+    # without registering its dependencies, and the table arrives on the page unhydrated.
+    emit_widget(itable(tbl, caption = sprintf(
+      "Samples whose rare_* values are observed, not rarefied (common depth %s receptors).",
+      fmt_n(depth)), pageSize = 10))
+  }
+}
+```
+
 {{< include ./_brief_clonality.md >}}
 
 ```{r}

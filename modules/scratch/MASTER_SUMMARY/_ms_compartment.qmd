@@ -160,6 +160,58 @@ if (!comp_ok) {
 ```
 
 ```{r}
+#| label: compartment-col-sanity
+#| results: asis
+# What is in the compartment column matters beyond this section: it is a STRATIFICATION KEY.
+# clonal_dynamics.py groups by (subject, origin) and drops rows where origin is null, so a
+# patient carrying two different labels has their timeline silently split in two, and a
+# sample with a blank origin leaves the dynamics entirely with nothing said about it. A
+# cohort or study code sitting in that column - "GBM", "BTC" - passes every check this
+# pipeline makes: it is a non-empty string, so it is treated as a tissue and becomes a
+# stratum of its own. Say so here rather than let the reader find a halved timeline later.
+local({
+  cs <- T("compartment", "compartment_samples.tsv")
+  if (!have(cs) || !"compartment" %in% names(cs)) return(invisible(NULL))
+  lab <- trimws(as.character(cs$compartment))
+  real <- lab[nzchar(lab) & !tolower(lab) %in% c("unknown", "na", "none")]
+  # Labels COMPARTMENT_OVERLAP harmonises, plus the anatomical words a compartment column
+  # legitimately holds. Anything outside this is not wrong, but it is worth a second look.
+  known <- c("blood", "pbmc", "peripheral blood", "tumor", "tumour", "til", "csf",
+             "cerebrospinal fluid", "lymph node", "ln", "draining lymph node", "dln",
+             "bone marrow", "bm", "pleural fluid", "ascites", "tissue", "normal",
+             "adjacent normal", "spleen", "lung", "liver", "skin", "gut", "biopsy")
+  odd <- sort(unique(real[!tolower(real) %in% known]))
+  msgs <- character(0)
+  if (length(odd)) {
+    msgs <- c(msgs, sprintf(
+      paste0("The compartment column (`--compartment_col`, `%s` here) holds %s, which",
+             " %s not a tissue or body-fluid name. A study or cohort code in this column",
+             " is accepted as a compartment: it becomes a stratum of its own, and because",
+             " clonal dynamics groups by patient *and* compartment, a patient carrying two",
+             " different values has their timeline split between them."),
+      params$compartment_col %||% "origin",
+      paste0("`", paste(odd, collapse = "`, `"), "`"),
+      if (length(odd) == 1) "is" else "are"))
+  }
+  blank <- sum(!nzchar(lab))
+  if (blank) {
+    msgs <- c(msgs, sprintf(
+      paste0("%d sample(s) have no value in that column at all. A blank compartment is",
+             " dropped from the clonal dynamics comparison rather than pooled, so those",
+             " samples contribute nothing there."), blank))
+  }
+  if (length(msgs)) {
+    cat(note_html(paste0(
+      "**Check the compartment column before reading anything stratified by it.** ",
+      paste(msgs, collapse = " "),
+      " If these samples were not meant to be split by compartment, clear the column (or",
+      " give every sample of a patient the same value) and re-run; if they were, give each",
+      " one its tissue name.")))
+  }
+})
+```
+
+```{r}
 #| label: compartment-flows
 #| results: asis
 if (comp_ok) {
