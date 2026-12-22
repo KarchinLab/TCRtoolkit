@@ -21,6 +21,7 @@ process VDJ_QC {
         path(clonotypes_files, stageAs: 'staged_vdj/clonotypes_input*/*')
         path(metrics_files, stageAs: 'staged_vdj/metrics_input*/*')
         path(sample_matcher)   // bin/sample_name_matching.R, staged so R can source it
+        path(metadata_inferrer) // bin/sample_metadata_inference.R, likewise
 
 
     output:
@@ -43,6 +44,7 @@ process VDJ_QC {
 
         # R's etc/Renviron rewrites PATH at startup, so the report cannot find this on its own.
         export TCRTK_FIGURES_R="\$(command -v tcrtk_figures.R || true)"
+        export TCRTK_METADATA_INFERENCE_R="\$PWD/${metadata_inferrer}"
         stage_vdj_files.py \
           --sample-sheet "${sample_sheet}" \
           --contigs-dir staged_vdj/contigs_input \
@@ -74,6 +76,8 @@ process VDJ_QC {
           -P sample_match_drop_tokens="${params.sample_match_drop_tokens}" \
           -P sample_match_min_overlap=${params.sample_match_min_overlap} \
           -P sample_match_min_ratio=${params.sample_match_min_ratio} \
+          -P infer_metadata_from_names=${params.vdj_infer_metadata_from_names} \
+          -P infer_patient_sites="${params.vdj_infer_patient_sites}" \
           -P report_label="${project_name} VDJ QC"
 
         # SVG + PNG copies of the saved interactive figures (skipped without kaleido)

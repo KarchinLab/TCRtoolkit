@@ -49,6 +49,12 @@ params:
   meta_condition_candidates: !expr c("condition","group","status","DiseaseStatus")
   meta_timepoint_candidates: !expr c("timepoint","time","visit","day")
 
+  # Last resort when the sample metadata was never filled in: read patient / timepoint out
+  # of the library name. Fills gaps only, and only where the name says it outright - see
+  # bin/sample_metadata_inference.R. Set false to leave every gap as it is.
+  infer_metadata_from_names: true
+  infer_patient_sites: !expr c("DFCI","MSK","JHU","MGH","NYU","MDA","UCSF")
+
   # ======================================================
   # QC parameters
   # ======================================================
@@ -841,6 +847,84 @@ if (any(!is.na(ss_meta[, -1]))) {
     select(-any_of(c("patient_id_ss", "condition_ss", "timepoint_ss")))
   message(sprintf("Samplesheet metadata fallback: patient_id non-NA %d -> %d / %d",
                   n_before, sum(!is.na(contigs_all_pre$patient_id)), nrow(contigs_all_pre)))
+}
+
+# Last resort: read patient / timepoint out of the library name itself. Only for a sample
+# the GEX object and the sample sheet both left blank - a given value is never touched -
+# and only where the name says it outright (bin/sample_metadata_inference.R). A name the
+# rule cannot read cleanly yields nothing: that sample keeps its blank, is named in the
+# "Metadata completeness" section below, and falls out of the patient / timepoint
+# summaries rather than carrying an invented value into them.
+#
+# Before any of it is used, the rule is re-run on the samples that DO have metadata and
+# the answers compared. One disagreement means the rule does not describe this cohort's
+# names, and the whole inference is dropped rather than half-trusted.
+meta_inferred <- NULL
+meta_infer_check <- NULL
+meta_infer_note <- NULL
+if (isTRUE(params$infer_metadata_from_names)) {
+  inferrer <- Sys.getenv("TCRTK_METADATA_INFERENCE_R")
+  if (!nzchar(inferrer)) inferrer <- Sys.which("sample_metadata_inference.R")
+  if (!nzchar(inferrer) || !file.exists(inferrer)) {
+    meta_infer_note <- "sample_metadata_inference.R not found: names were not read for metadata."
+    message(meta_infer_note)
+  } else {
+    source(inferrer, local = globalenv())
+    sites <- params$infer_patient_sites
+    if (is.null(sites) || !length(sites)) sites <- INFER_SITES_DEFAULT
+
+    samp_meta_now <- contigs_all_pre %>%
+      mutate(sample = as.character(sample)) %>%
+      group_by(sample) %>%
+      summarise(patient_given = dplyr::first(na.omit(patient_id)) %||% NA_character_,
+                timepoint_given = dplyr::first(na.omit(timepoint)) %||% NA_character_,
+                .groups = "drop") %>%
+      as.data.frame()
+
+    meta_inferred <- infer_sample_metadata(samp_meta_now$sample, patient_sites = sites)
+    meta_infer_check <- check_inferred_metadata(samp_meta_now, meta_inferred)
+
+    if (!isTRUE(meta_infer_check$trustworthy)) {
+      meta_infer_note <- sprintf(
+        paste0("Metadata was NOT inferred from sample names: the rule contradicts the ",
+               "metadata that was supplied for %d of %d samples it could re-derive. ",
+               "The names do not follow the assumed scheme; nothing was filled in."),
+        nrow(meta_infer_check$disagreements), meta_infer_check$n_checked)
+      message(meta_infer_note)
+      meta_inferred$patient_inferred <- NA_character_
+      meta_inferred$timepoint_inferred <- NA_character_
+    }
+
+    # Gap-fill only: coalesce puts the existing value first.
+    fillable <- meta_inferred %>%
+      select(sample, patient_inferred, timepoint_inferred)
+    n_pat_before <- sum(!is.na(contigs_all_pre$patient_id))
+    n_tp_before  <- sum(!is.na(contigs_all_pre$timepoint))
+    contigs_all_pre <- contigs_all_pre %>%
+      mutate(sample = as.character(sample)) %>%
+      left_join(fillable, by = "sample") %>%
+      mutate(patient_id = dplyr::coalesce(patient_id, patient_inferred),
+             timepoint  = dplyr::coalesce(timepoint, timepoint_inferred)) %>%
+      select(-any_of(c("patient_inferred", "timepoint_inferred")))
+    message(sprintf(
+      "Metadata inferred from sample names: patient_id non-NA %d -> %d, timepoint %d -> %d (of %d contigs)",
+      n_pat_before, sum(!is.na(contigs_all_pre$patient_id)),
+      n_tp_before, sum(!is.na(contigs_all_pre$timepoint)), nrow(contigs_all_pre)))
+
+    # What the report shows: one row per sample, what it had, what was read from the name.
+    meta_inferred <- samp_meta_now %>%
+      left_join(meta_inferred, by = "sample") %>%
+      mutate(
+        patient_final   = dplyr::coalesce(patient_given, patient_inferred),
+        timepoint_final = dplyr::coalesce(timepoint_given, timepoint_inferred),
+        source = dplyr::case_when(
+          !is.na(patient_given) & !is.na(timepoint_given) ~ "given",
+          is.na(patient_final) & is.na(timepoint_final)   ~ "unresolved",
+          TRUE                                            ~ "read from the sample name"
+        )
+      )
+    save_table_safe(meta_inferred, "sample_metadata_inference.tsv")
+  }
 }
 ```
 
@@ -2613,6 +2697,67 @@ if (show_patient) {
   save_table_safe(patient_tbl, "patient_level_vdj_qc_summary.tsv")
 }
 
+```
+
+```{r}
+#| label: metadata-inference
+#| results: asis
+
+# What was read out of the sample names, and what the rule refused to read. Shown before
+# the gap table below so the two read together: this says what was recovered, that says
+# what is still missing and what it costs the sample.
+if (!is.null(meta_infer_note)) {
+  cat(sprintf("\n::: {.callout-warning}\n## Sample names were not used for metadata\n\n%s\n", meta_infer_note))
+  if (!is.null(meta_infer_check) && nrow(meta_infer_check$disagreements) > 0) {
+    cat("\n")
+    print(scroll_kable(meta_infer_check$disagreements,
+                       caption = "Where the rule contradicts the metadata that was supplied.",
+                       height = "200px"))
+  }
+  cat(":::\n\n")
+} else if (!is.null(meta_inferred)) {
+  read_rows <- meta_inferred %>% filter(source == "read from the sample name")
+  unresolved <- meta_inferred %>% filter(source == "unresolved")
+
+  if (nrow(read_rows) > 0) {
+    cat(sprintf(
+      paste0("\n::: {.callout-note}\n## Patient and timepoint read from the sample names\n\n",
+             "The sample metadata for this run is incomplete, so **%s of %s samples** took ",
+             "their patient or timepoint from the library name itself. Nothing that was ",
+             "supplied has been overwritten - this fills blanks only.\n\n",
+             "The rule reads what the name states outright: a site code and number for the ",
+             "patient (`DFCI5`), an `S<n>` token for the timepoint. It does not extrapolate ",
+             "a scheme from a similar-looking sample. As a check it was re-run on the %s ",
+             "samples that already carried metadata%s.\n\n",
+             "Every value is in `sample_metadata_inference.tsv`. If any is wrong, set it in ",
+             "the sample sheet - a supplied value always wins.\n:::\n\n"),
+      comma(nrow(read_rows)), comma(nrow(meta_inferred)),
+      comma(meta_infer_check$n_checked %||% 0L),
+      if (isTRUE(meta_infer_check$trustworthy) && (meta_infer_check$n_checked %||% 0L) > 0)
+        ", and reproduced every one of them" else ""
+    ))
+
+    print(scroll_kable(
+      read_rows %>%
+        transmute(Sample = sample,
+                  `Patient (read)` = ifelse(is.na(patient_given), patient_final, "-"),
+                  `Timepoint (read)` = ifelse(is.na(timepoint_given), timepoint_final, "-"),
+                  `Name the rule read` = evidence),
+      caption = paste0("Values taken from the sample name. A dash means that field was ",
+                       "supplied and was left alone."),
+      height = "320px"))
+  }
+
+  if (nrow(unresolved) > 0) {
+    cat(sprintf(
+      paste0("\n**%s of %s samples carry nothing the rule can read**, so they keep no ",
+             "patient and no timepoint and are dropped from the patient-level, condition ",
+             "and longitudinal analyses. They stay in the QC figures and tables above, ",
+             "where their depth and retention can still be judged. They are listed in the ",
+             "next table with everything else that is incomplete.\n\n"),
+      comma(nrow(unresolved)), comma(nrow(meta_inferred))))
+  }
+}
 ```
 
 ```{r}

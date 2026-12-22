@@ -42,7 +42,8 @@ workflow VDJ_QC_SW {
         contigs_files,
         clonotypes_files,
         metrics_files,
-        file("${projectDir}/bin/sample_name_matching.R", checkIfExists: true)
+        file("${projectDir}/bin/sample_name_matching.R", checkIfExists: true),
+        file("${projectDir}/bin/sample_metadata_inference.R", checkIfExists: true)
     )
 
     emit:
