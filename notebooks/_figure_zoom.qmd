@@ -13,6 +13,72 @@ dependency, so it works in an embed-resources HTML file opened from disk.
 -->
 
 <style>
+.tcrtk-widget-error {
+  font: 400 12px/1.45 Arial, Helvetica, sans-serif; color: #8a4b2a;
+  background: #fdf6f1; border: 1px solid #e8d3c4; border-radius: 3px;
+  padding: 8px 10px; margin: 6px 0;
+}
+</style>
+<script>
+(function () {
+  // htmlwidgets draws every widget on the page in a single pass. An exception in any one
+  // of them - a table cell it cannot hydrate, say - aborts that pass, so every widget
+  // after it stays blank and nothing on the page says why: one bad table silently costs
+  // you all the figures below it. Each widget is given its own try/catch instead, and one
+  // that fails says so in the space it should have filled.
+  function guard(H) {
+    if (!H || H.__tcrtkGuarded) return true;
+    if (typeof H.staticRender !== "function") return false;
+    H.__tcrtkGuarded = true;
+    var staticRender = H.staticRender;
+    H.staticRender = function () {
+      (H.widgets || []).forEach(function (b) {
+        if (!b || b.__tcrtkGuarded) return;
+        b.__tcrtkGuarded = true;
+        ["initialize", "renderValue"].forEach(function (fn) {
+          if (typeof b[fn] !== "function") return;
+          var inner = b[fn];
+          b[fn] = function (el) {
+            try {
+              return inner.apply(this, arguments);
+            } catch (e) {
+              var what = (b.name || "widget") + "." + fn;
+              if (window.console) {
+                window.console.error("[tcrtk] " + what + " failed for " +
+                                     ((el && el.id) || "an element"), e);
+              }
+              if (fn === "renderValue" && el) {
+                try {
+                  el.textContent = "";
+                  var p = document.createElement("p");
+                  p.className = "tcrtk-widget-error";
+                  p.textContent = "This " + (b.name || "element") + " could not be drawn." +
+                                  " The rest of the report is unaffected; the browser" +
+                                  " console has the error.";
+                  el.appendChild(p);
+                } catch (e2) {}
+              }
+            }
+          };
+        });
+      });
+      return staticRender.apply(this, arguments);
+    };
+    return true;
+  }
+  // Emitted from the body, so htmlwidgets (a head dependency) is normally already there;
+  // the retry covers a report that loads it some other way. Either way this has to be in
+  // place before DOMContentLoaded, which is when staticRender runs.
+  if (!guard(window.HTMLWidgets)) {
+    var tries = 0;
+    var timer = setInterval(function () {
+      if (guard(window.HTMLWidgets) || ++tries > 300) clearInterval(timer);
+    }, 10);
+  }
+})();
+</script>
+
+<style>
 .tcrtk-figbox { position: relative; }
 .tcrtk-expand {
   position: absolute; top: 6px; right: 8px; z-index: 5;

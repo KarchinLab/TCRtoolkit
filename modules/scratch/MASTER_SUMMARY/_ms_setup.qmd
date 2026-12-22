@@ -464,8 +464,15 @@ itable <- function(df, caption = NULL, pageSize = 10, ...) {
       # row cannot make every row in the table tall.
       style = if (long) list(whiteSpace = "normal", lineHeight = "1.35em",
                              maxHeight = "2.9em", overflow = "hidden") else NULL,
-      cell = if (is_num) NULL else function(value)
-        htmltools::tags$span(title = as.character(value), as.character(value))
+      # An NA has to become text here: it would otherwise reach the browser as a null
+      # `title` attribute, and reactable throws while hydrating the cell. htmlwidgets
+      # renders every widget on a page in one pass, so that one exception stops the pass
+      # dead and no figure below the table is ever drawn - silently, with nothing on the
+      # page to say why.
+      cell = if (is_num) NULL else function(value) {
+        txt <- if (length(value) != 1L || is.na(value)) "NA" else as.character(value)
+        htmltools::tags$span(title = txt, txt)
+      }
     )
   })
   names(col_defs) <- names(df)
@@ -493,6 +500,8 @@ itable <- function(df, caption = NULL, pageSize = 10, ...) {
 # Adds an "Expand" button to every interactive figure (bin/tcrtk_figures.R). Plotly's own
 # modebar zooms inside the figure's box; this makes the box itself fill the screen, which
 # is what a dense network or a wide heatmap needs. No-op if the helper is unavailable.
+# The guard goes first: it has to be installed before any widget renders.
+if (exists("tcrtk_widget_guard_html")) cat(tcrtk_widget_guard_html())
 if (exists("tcrtk_zoom_html")) cat(tcrtk_zoom_html())
 ```
 

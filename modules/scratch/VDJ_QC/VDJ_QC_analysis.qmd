@@ -437,8 +437,15 @@ scroll_kable <- function(df, caption = NULL, height = "360px", font_size = 11, e
                  reactable::colFormat(digits = 0, separators = TRUE)
                else if (is_num) reactable::colFormat(digits = 3) else NULL,
       # The full value on hover, for anything still too long for its column.
-      cell = if (is_num || (!escape)) NULL else function(value)
-        htmltools::tags$span(title = as.character(value), as.character(value))
+      # An NA has to become text here: it would otherwise reach the browser as a null
+      # `title` attribute, and reactable throws while hydrating the cell. htmlwidgets
+      # renders every widget on a page in one pass, so that one exception stops the pass
+      # dead and no figure below the table is ever drawn - silently, with nothing on the
+      # page to say why.
+      cell = if (is_num || (!escape)) NULL else function(value) {
+        txt <- if (length(value) != 1L || is.na(value)) "NA" else as.character(value)
+        htmltools::tags$span(title = txt, txt)
+      }
     )
   })
   names(col_defs) <- names(df)
@@ -612,6 +619,8 @@ save_heatmap_safe <- function(ht, filename, width, height, dpi = params$figure_d
 # Adds an "Expand" button to every interactive figure (bin/tcrtk_figures.R). Plotly's own
 # modebar zooms inside the figure's box; this makes the box itself fill the screen, which
 # is what a dense network or a wide heatmap needs. No-op if the helper is unavailable.
+# The guard goes first: it has to be installed before any widget renders.
+if (exists("tcrtk_widget_guard_html")) cat(tcrtk_widget_guard_html())
 if (exists("tcrtk_zoom_html")) cat(tcrtk_zoom_html())
 ```
 
@@ -2052,6 +2061,8 @@ for (i in seq_along(samples_cdr3)) {
                marker = list(color = hex_alpha(CHAIN_COLS[[ch]], 0.8),
                              line = list(color = CHAIN_COLS[[ch]], width = 0.5)),
                visible = (i == 1), showlegend = (i == 1),
+               # `text` here is the hover string, not a bar label.
+               textposition = "none",
                text = ~sprintf("<b>%s</b><br>%s · %d aa<br>%s contigs (%s of this sample's %s)",
                                s, ch, len, comma(n), percent(pct, accuracy = 0.1), ch),
                hovertemplate = "%{text}<extra></extra>")
@@ -2188,12 +2199,11 @@ for (ch in cd_chains) {
     add_trace(type = "box", x = d$sample, q1 = d$q1, median = d$med, q3 = d$q3,
               lowerfence = d$lf, upperfence = d$uf, name = ch, boxpoints = FALSE,
               line = list(color = CHAIN_COLS[[ch]], width = 1.2),
-              fillcolor = hex_alpha(CHAIN_COLS[[ch]], 0.35),
-              customdata = d$n,
-              hovertemplate = paste0("<b>%{x}</b><br>", ch,
-                                     "<br>median %{median} aa · middle 50%: %{q1}–%{q3}",
-                                     "<br>whiskers %{lowerfence}–%{upperfence}",
-                                     "<br>%{customdata:,} contigs<extra></extra>"))
+              fillcolor = hex_alpha(CHAIN_COLS[[ch]], 0.35))
+              # No hovertemplate: the plotly.js in this stack applies one to a box trace's
+              # points, not to the box itself, so it is silently ignored and the built-in
+              # hover - median, quartiles and both fences - is what shows. That is the
+              # whole figure anyway; per-sample contig counts are in the Overview table.
 }
 fig_cdr3_box <- fig_cdr3_box %>%
   vdj_ply("CDR3 length by sample", "vdj_qc_cdr3_length_by_sample",
