@@ -2025,141 +2025,62 @@ save_plot_safe(
   height = 6
 )
 
-samples_cdr3 <- sort(unique(cdr3_len_all$sample))
-chain_levels <- unique(cdr3_len_all$chain_grp)
+# Pre-binned in R, on purpose. Plotly's own `histogram` trace carries every raw value into
+# the browser and bins it there: with ~390k contigs over ~100 samples that is one figure
+# worth ~42 MB of JSON, and the page froze before any figure drew. CDR3 length is a small
+# integer, so the counts are a few thousand numbers for the same picture.
+samples_cdr3 <- natural_order(cdr3_len_all$sample)
+chain_levels <- intersect(names(CHAIN_COLS), unique(as.character(cdr3_len_all$chain_grp)))
 
-# consistent colors
-chain_colors <- c(
-  "TRA" = "#F8766D",
-  "TRB" = "#00BFC4",
-  "TRG" = "#7CAE00",
-  "TRD" = "#C77CFF",
-  "Other" = "#999999"
-)
+len_by_sample <- cdr3_len_all %>%
+  mutate(sample = as.character(sample), chain_grp = as.character(chain_grp)) %>%
+  count(sample, chain_grp, len, name = "n") %>%
+  group_by(sample, chain_grp) %>%
+  mutate(pct = n / sum(n)) %>%
+  ungroup()
 
-for (nm in chain_levels) {
-  if (!nm %in% names(chain_colors)) {
-    chain_colors[[nm]] <- "#999999"
-  }
-}
-
-# build one histogram per sample
-hist_plots <- lapply(samples_cdr3, function(s) {
-  df_s <- cdr3_len_all %>% dplyr::filter(sample == s)
-
-  p_one <- ggplot(df_s, aes(x = len, fill = chain_grp)) +
-    geom_histogram(position = "identity", alpha = 0.7, bins = 40) +
-    labs(
-      title = paste0("CDR3 length distribution: ", s),
-      x = "CDR3 amino acid length",
-      y = "Count",
-      fill = "Chain"
-    ) +
-    scale_fill_manual(values = chain_colors, drop = FALSE) +
-    theme_scratch_pub(params$base_size)
-
-  plotly::ggplotly(p_one, tooltip = c("x", "y", "fill")) %>%
-    plotly::layout(height = 520)
-})
-
-# dropdown selector
-fig_cdr3 <- hist_plots[[1]]
-
-buttons_cdr3 <- lapply(seq_along(samples_cdr3), function(i) {
-  list(
-    method = "restyle",
-    args = list("visible", TRUE),
-    label = samples_cdr3[i],
-    execute = FALSE
-  )
-})
-
-# use htmlwidgets onRender to switch full plot objects via dropdown is harder than bars;
-# instead use subplot traces approach below
-
-fig_cdr3 <- plotly::plot_ly()
-
-trace_counts <- integer(length(samples_cdr3))
-
+# One trace per sample x chain, all but the first sample hidden; the dropdown flips which
+# block of traces is visible. Empty combinations still get a trace so the indexing below
+# stays in step with the buttons.
+fig_cdr3 <- plot_ly()
 for (i in seq_along(samples_cdr3)) {
   s <- samples_cdr3[i]
-  df_s <- cdr3_len_all %>% dplyr::filter(sample == s)
-
   for (ch in chain_levels) {
-    df_ch <- df_s %>% dplyr::filter(chain_grp == ch)
-
+    d <- len_by_sample %>% filter(sample == s, chain_grp == ch)
     fig_cdr3 <- fig_cdr3 %>%
-      plotly::add_histogram(
-        data = df_ch,
-        x = ~len,
-        name = ch,
-        marker = list(color = unname(chain_colors[ch])),
-        opacity = 0.7,
-        nbinsx = 40,
-        visible = if (i == 1) TRUE else FALSE,
-        showlegend = if (i == 1) TRUE else FALSE,
-        hovertemplate = paste0(
-          "Sample: ", s,
-          "<br>Chain: ", ch,
-          "<br>CDR3 length: %{x}",
-          "<br>Count: %{y}<extra></extra>"
-        )
-      )
+      add_bars(data = d, x = ~len, y = ~n, name = ch,
+               marker = list(color = hex_alpha(CHAIN_COLS[[ch]], 0.8),
+                             line = list(color = CHAIN_COLS[[ch]], width = 0.5)),
+               visible = (i == 1), showlegend = (i == 1),
+               text = ~sprintf("<b>%s</b><br>%s · %d aa<br>%s contigs (%s of this sample's %s)",
+                               s, ch, len, comma(n), percent(pct, accuracy = 0.1), ch),
+               hovertemplate = "%{text}<extra></extra>")
   }
-
-  trace_counts[i] <- length(chain_levels)
 }
 
+n_ch <- length(chain_levels)
 buttons_cdr3 <- lapply(seq_along(samples_cdr3), function(i) {
-  vis <- rep(FALSE, sum(trace_counts))
-  start_idx <- sum(trace_counts[seq_len(i - 1)]) + 1
-  end_idx   <- sum(trace_counts[seq_len(i)])
-  vis[start_idx:end_idx] <- TRUE
-
-  list(
-    method = "update",
-    args = list(
-      list(visible = vis, showlegend = vis),
-      list(
-        title = list(text = paste0("CDR3 length distribution: ", samples_cdr3[i]))
-      )
-    ),
-    label = samples_cdr3[i]
-  )
+  vis <- rep(FALSE, length(samples_cdr3) * n_ch)
+  vis[((i - 1) * n_ch + 1):(i * n_ch)] <- TRUE
+  list(method = "update",
+       args = list(list(visible = vis, showlegend = vis)),
+       label = samples_cdr3[i])
 })
 
 fig_cdr3 <- fig_cdr3 %>%
-  plotly::layout(
-    title = list(text = paste0("CDR3 length distribution: ", samples_cdr3[1])),
-    barmode = "overlay",
-    xaxis = list(title = "CDR3 amino acid length"),
-    yaxis = list(title = "Count"),
-    updatemenus = list(
-      list(
-        type = "dropdown",
-        active = 0,
-        x = 0.02,
-        y = 1.15,
-        xanchor = "left",
-        yanchor = "top",
-        buttons = buttons_cdr3
-      )
-    ),
-    annotations = list(
-      list(
-        x = 0.0,
-        y = 1.19,
-        xref = "paper",
-        yref = "paper",
-        text = "<b>Select sample:</b>",
-        showarrow = FALSE,
-        xanchor = "left",
-        yanchor = "top"
-      )
-    ),
-    legend = list(title = list(text = "Chain")),
-    margin = list(t = 110)
-  )
+  vdj_ply("CDR3 length distribution by sample", "vdj_qc_cdr3_length_per_sample",
+          subtitle = "Post-QC · pick a sample from the dropdown · the cohort-wide version is above",
+          height = 520, barmode = "group", bargap = 0.15,
+          xaxis = list(title = "<b>CDR3 amino acid length</b>", dtick = 2,
+                       gridcolor = VDJ_GRID, zeroline = FALSE),
+          yaxis = list(title = "<b>Contigs</b>", gridcolor = VDJ_GRID, zeroline = FALSE),
+          legend = list(orientation = "h", x = 0, xanchor = "left", y = 1.02, yanchor = "bottom"),
+          margin = list(t = 120, l = 70, r = 20),
+          updatemenus = list(list(type = "dropdown", direction = "down", active = 0,
+                                  x = 1, xanchor = "right", y = 1.02, yanchor = "bottom",
+                                  showactive = TRUE, bgcolor = "white",
+                                  bordercolor = VDJ_MUTED, font = list(size = 11),
+                                  buttons = buttons_cdr3)))
 
 fig_cdr3
 
@@ -2236,20 +2157,43 @@ print(scroll_kable(
 #| label: cdr3-boxplot-display
 # Wide enough for every sample to get its own column: scroll sideways if the cohort is
 # larger than the page. TRA and TRB sit side by side for each sample; hover for the stats.
-cd_box <- cdr3_len_all %>% mutate(sample = as.character(sample))
-cd_ord <- natural_order(cd_box$sample)
+#
+# The five numbers each box needs are computed here rather than in the browser. A plain
+# `add_boxplot` ships every contig's length - and the sample name again as a string for
+# each one - so plotly can find the quartiles client-side; over ~390k contigs that was
+# ~16 MB of JSON for a figure that draws about a thousand line segments.
+cd_ord <- natural_order(cdr3_len_all$sample)
 n_cd <- length(cd_ord)
-cd_chains <- intersect(names(CHAIN_COLS), unique(cd_box$chain_grp))
+cd_chains <- intersect(names(CHAIN_COLS), unique(as.character(cdr3_len_all$chain_grp)))
 cd_width <- max(1100, n_cd * 28 + 240)
+
+cd_stats <- cdr3_len_all %>%
+  mutate(sample = as.character(sample), chain_grp = as.character(chain_grp)) %>%
+  group_by(sample, chain_grp) %>%
+  summarise(
+    n   = dplyr::n(),
+    q1  = stats::quantile(len, 0.25, names = FALSE, na.rm = TRUE),
+    med = stats::median(len, na.rm = TRUE),
+    q3  = stats::quantile(len, 0.75, names = FALSE, na.rm = TRUE),
+    # Tukey whiskers: the most extreme value still within 1.5 IQR of the box.
+    lf  = min(len[len >= q1 - 1.5 * (q3 - q1)], na.rm = TRUE),
+    uf  = max(len[len <= q3 + 1.5 * (q3 - q1)], na.rm = TRUE),
+    .groups = "drop"
+  )
 
 fig_cdr3_box <- plot_ly()
 for (ch in cd_chains) {
-  d <- cd_box %>% filter(chain_grp == ch)
+  d <- cd_stats %>% filter(chain_grp == ch) %>% arrange(match(sample, cd_ord))
   fig_cdr3_box <- fig_cdr3_box %>%
-    add_boxplot(data = d, x = ~sample, y = ~len, name = ch, boxpoints = FALSE,
-                line = list(color = CHAIN_COLS[[ch]], width = 1.2),
-                fillcolor = hex_alpha(CHAIN_COLS[[ch]], 0.35),
-                hoverinfo = "y+name")
+    add_trace(type = "box", x = d$sample, q1 = d$q1, median = d$med, q3 = d$q3,
+              lowerfence = d$lf, upperfence = d$uf, name = ch, boxpoints = FALSE,
+              line = list(color = CHAIN_COLS[[ch]], width = 1.2),
+              fillcolor = hex_alpha(CHAIN_COLS[[ch]], 0.35),
+              customdata = d$n,
+              hovertemplate = paste0("<b>%{x}</b><br>", ch,
+                                     "<br>median %{median} aa · middle 50%: %{q1}–%{q3}",
+                                     "<br>whiskers %{lowerfence}–%{upperfence}",
+                                     "<br>%{customdata:,} contigs<extra></extra>"))
 }
 fig_cdr3_box <- fig_cdr3_box %>%
   vdj_ply("CDR3 length by sample", "vdj_qc_cdr3_length_by_sample",
