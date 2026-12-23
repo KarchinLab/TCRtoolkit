@@ -2546,39 +2546,55 @@ if (nrow(clone_rank_tbl_plot) > 0) {
   rank_samples <- natural_order(rank_pts$sample)
   rank_pat <- samp_patient$patient[match(rank_samples, samp_patient$sample)]
   pats <- natural_order(setdiff(rank_pat, "No patient_id"))
-  # One colour per patient, used by "All samples", by the highlight buttons and by the static
-  # version below, so a line keeps the same colour in every view. More patients than the
-  # categorical palette holds would mean recycling hues (two patients the same colour), so in
-  # that case fall back to one blue and let the highlight menu do the separating.
-  by_patient <- length(pats) > 0 && length(pats) <= length(VDJ_CAT)
-  pat_cols <- if (by_patient) {
-    c(setNames(VDJ_CAT[seq_along(pats)], pats), "No patient_id" = "#9b9a95")
-  } else {
-    setNames(rep("#2a78d6", length(pats) + 1), c(pats, "No patient_id"))
-  }
-  trace_col <- unname(pat_cols[rank_pat])
-  base_cols <- vapply(trace_col, hex_alpha, character(1), a = 0.55, USE.NAMES = FALSE)
+  # One colour per SAMPLE, the same colour in every view - "All samples", each highlight,
+  # and the static version below.
+  #
+  # Colouring by patient meant every line of a patient was the same hue, and a cohort with
+  # more patients than the 8-colour categorical palette fell back to a single blue for all
+  # of them: 103 lines, one colour, nothing to separate them by eye. No categorical palette
+  # holds 100+ separable hues, so these are swept around the HCL wheel rather than looked
+  # up. Two things keep the sweep readable: it runs in patient order, so one patient's
+  # samples sit on a contiguous arc and still read as a group, and the luminance and chroma
+  # cycle through three levels, so a sample differs from its neighbour in lightness as well
+  # as hue. Three levels rather than two: with two, every sample shared a lightness with
+  # the one two places along and sat only ~7 degrees of hue from it, which on this cohort
+  # left 55 near-identical pairs; three cuts that to 7 while adjacent samples stay well
+  # apart. Colour separates the lines; the hover and the highlight menu name them.
+  n_rank <- length(rank_samples)
+  sweep_ord <- order(match(rank_pat, c(pats, "No patient_id")), seq_len(n_rank))
+  samp_cols <- character(n_rank)
+  samp_cols[sweep_ord] <- grDevices::hcl(
+    # length.out = n + 1 then drop the last: hue is circular, so 15 and 375 are the same
+    # colour and including both would give the first and last sample the same hue.
+    h = seq(15, 375, length.out = n_rank + 1)[seq_len(n_rank)],
+    c = rep(c(85, 70, 55), length.out = n_rank),
+    l = rep(c(40, 55, 70), length.out = n_rank))
+  trace_col <- samp_cols
+  base_cols <- vapply(trace_col, hex_alpha, character(1), a = 0.8, USE.NAMES = FALSE)
+  # A legend naming 103 samples is unreadable and would take more of the figure than the
+  # plot: it is drawn only for a cohort small enough to read, and above that the sample
+  # name is in the hover, as the subtitle says.
+  rank_legend <- n_rank <= 12
 
   fig_rank <- plot_ly()
-  shown <- character(0)
   for (i in seq_along(rank_samples)) {
     s <- rank_samples[i]
     p <- rank_pat[i]
     d <- rank_pts %>% filter(sample == s)
     fig_rank <- fig_rank %>%
       add_trace(data = d, x = ~rank, y = ~n_cells, type = "scatter", mode = "lines",
-                name = p, legendgroup = p, showlegend = by_patient && !(p %in% shown),
+                name = s, legendgroup = p, showlegend = rank_legend,
                 line = list(color = base_cols[i], width = 1.3),
                 text = sprintf("<b>%s</b><br>Patient: %s<br>Clone rank %s: %s cells",
                                s, d$patient, comma(d$rank), comma(d$n_cells)),
                 hoverinfo = "text")
-    shown <- c(shown, p)
   }
   rank_menu <- NULL
   if (length(pats) > 0) {
     hl <- function(p) {
       on <- rank_pat == p
-      # A highlighted line keeps its own patient colour - the one it has in "All samples".
+      # A highlighted line keeps its own sample colour - the one it has in "All samples" -
+      # so inside a highlight that patient's samples are still separable from each other.
       list(list(`line.color` = as.list(ifelse(on, trace_col, hex_alpha("#9b9a95", 0.25))),
                 `line.width` = as.list(ifelse(on, 2.2, 1))),
            as.list(seq_along(rank_samples) - 1))
@@ -2606,18 +2622,15 @@ if (nrow(clone_rank_tbl_plot) > 0) {
             updatemenus = rank_menu,
             margin = list(t = 90, l = 70, r = 20))
 
-  # Static version (Master Summary embeds clone_rank_abundance.png): no per-sample legend,
-  # coloured by patient when there are few enough patients to tell apart.
-  rank_static <- rank_pts %>% mutate(patient = factor(patient, levels = c(pats, "No patient_id")))
-  if (by_patient) {
-    p_clone_rank <- ggplot(rank_static, aes(rank, n_cells, group = sample, colour = patient)) +
-      geom_line(linewidth = 0.4, alpha = 0.7) +
-      scale_colour_manual(values = pat_cols, name = "Patient", drop = TRUE)
-  } else {
-    p_clone_rank <- ggplot(rank_static, aes(rank, n_cells, group = sample)) +
-      geom_line(linewidth = 0.4, alpha = 0.45, colour = "#2a78d6")
-  }
-  p_clone_rank <- p_clone_rank +
+  # Static version (Master Summary embeds clone_rank_abundance.png): the same per-sample
+  # colours as the interactive figure, so a line is the same colour in both. The legend is
+  # drawn on the same rule - only when few enough samples to read it.
+  rank_static <- rank_pts %>%
+    mutate(sample = factor(as.character(sample), levels = rank_samples))
+  p_clone_rank <- ggplot(rank_static, aes(rank, n_cells, group = sample, colour = sample)) +
+    geom_line(linewidth = 0.4, alpha = 0.8) +
+    scale_colour_manual(values = setNames(samp_cols, rank_samples), name = "Sample",
+                        guide = if (rank_legend) "legend" else "none") +
     scale_x_log10(labels = comma) +
     scale_y_log10(labels = comma) +
     labs(title = "Clone rank-abundance",
