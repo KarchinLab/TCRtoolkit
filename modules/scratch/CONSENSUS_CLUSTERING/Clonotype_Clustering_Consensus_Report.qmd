@@ -549,8 +549,25 @@ column_map_tbl <- tibble::tibble(
                   function(x) if (is.null(x) || !nzchar(as.character(x)[1])) NA_character_
                               else as.character(x)[1], character(1))
 ) %>%
-  mutate(status = ifelse(is.na(column), "not found", "resolved"),
-         column = ifelse(is.na(column), "—", column))
+  mutate(
+    # How many distinct usable values the resolved column actually holds. "resolved" on
+    # its own only ever meant "a column of that name exists", which is why this run
+    # reported `condition` and `annot` as resolved when every row of both is blank or
+    # "Unannotated": the reader is told the role was satisfied and then finds the
+    # summaries that use it missing or single-rowed, with nothing connecting the two.
+    n_values = vapply(column, function(cl) {
+      if (is.na(cl) || !cl %in% names(md)) return(NA_integer_)
+      v <- trimws(as.character(md[[cl]]))
+      length(unique(v[!is.na(v) & nzchar(v) & !v %in% c("NA", "None", "none")]))
+    }, integer(1)),
+    status = dplyr::case_when(
+      is.na(column)                  ~ "not found",
+      is.na(n_values) | n_values == 0 ~ "present but empty",
+      n_values == 1                  ~ "present, one value only",
+      TRUE                           ~ "resolved"),
+    `distinct values` = ifelse(is.na(n_values), "—", format(n_values, big.mark = ",")),
+    column = ifelse(is.na(column), "—", column)) %>%
+  select(role, column, `distinct values`, status)
 save_table_safe(column_map_tbl, "resolved_column_mapping.tsv")
 
 ```
@@ -950,7 +967,10 @@ save_rds_safe(seu, "seurat_with_consensus_clonotype_clusters.rds")
 summary_rollup <- tibble(
   metric = c(
     "Report label",
-    "Cells in Seurat",
+    # Not "Cells in Seurat": on the VDJ-only route there is no Seurat object at all, and
+    # the rows are synthetic cells BULK_TO_EXPORT expanded from clonotype counts. Naming
+    # an object that does not exist sends the reader looking for one.
+    if (has_seurat) "Cells in Seurat" else "Cells (from clonotype counts, no GEX object)",
     "Cells with GLIPH2 annotation",
     "Cells with TCRdist3 annotation",
     "Cells with GIANA annotation",
@@ -1088,7 +1108,30 @@ show_table(summary_rollup, "High-level overview of consensus clonotype clusterin
 #| results: asis
 show_table(column_map_tbl %>% rename(`Metadata role` = role, `Input column` = column,
                                      Status = status),
-           "Input columns this run resolved each metadata role to. A role marked \"not found\" is absent from the data and every summary that needs it is skipped.")
+           "Input columns this run resolved each metadata role to, and how many distinct values each one actually holds. \"not found\" means the column is absent and every summary needing it is skipped; \"present but empty\" and \"present, one value only\" mean the column exists but carries nothing to group by, so those summaries are single-rowed rather than missing.")
+
+# The six method-cluster roles read "not found" while the Overview above counts thousands
+# of cells per method, which looks like a contradiction and is not one: this table
+# describes the INPUT metadata, and the cluster labels are not expected there. Each method
+# publishes its own per-cell export and those are joined on cell_id after this table is
+# built. Say so here rather than leave the reader to reconcile two adjacent tables.
+local({
+  m <- c(GLIPH2 = "has_gliph", TCRdist3 = "has_tcrdist", GIANA = "has_giana")
+  m <- m[vapply(m, function(f) f %in% names(export_cells), logical(1))]
+  joined <- vapply(m, function(f) sum(export_cells[[f]], na.rm = TRUE), numeric(1))
+  got <- names(joined)[joined > 0]
+  if (length(got)) {
+    cat(sprintf(paste0("\n::: {.callout-note appearance=\"simple\"}\n",
+                       "The method-cluster roles above are listed as \"not found\" because they are not",
+                       " part of the input metadata and are not expected to be: %s %s own per-cell",
+                       " export, joined on `cell_id` after this table is built. The Overview's",
+                       " per-method cell counts (%s) come from that join, not from the input columns.\n:::\n\n"),
+                paste(got, collapse = ", "),
+                if (length(got) == 1) "publishes its" else "each publish their",
+                paste(sprintf("%s %s", format(joined[got], big.mark = ",", trim = TRUE), got),
+                      collapse = "; ")))
+  }
+})
 ```
 
 # Method presence and overlap
