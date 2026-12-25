@@ -60,6 +60,53 @@ cat("\n**This run took the ", route, " route**, which runs these steps in order:
     paste0(seq_along(steps_here), ". ", steps_here, collapse = "\n"), "\n\n", sep = "")
 ```
 
+```{r}
+#| label: report-index
+#| output: asis
+# Where every other report of the run is. This summary links out to them step by step, but
+# only inside a collapsed "Where to find this step's output" panel, so a reader looking for
+# one particular report - "where are the GLIPH2 figures?" - had nothing to scan. Several of
+# those methods have no report of their own and their figures live inside a report named
+# after neither the method nor the question, which is exactly the case that needs an index.
+# Which rows apply comes from the route, not from file.exists: this notebook renders in a
+# work directory where only the staged tables are visible, so testing for the published
+# HTML would find nothing and drop the whole table.
+local({
+  idx <- list(
+    list("VDJ_QC/VDJ_QC_analysis.html", "VDJ QC", !is_bulk,
+         "Contig retention per sample and filter, chain pairing, CDR3 lengths, V/J usage, clonality."),
+    list("report/template_qc/template_qc.html", "QC &amp; Run Info", TRUE,
+         "Run parameters, the pseudobulk gate, sample tracking, observed and depth-normalised diversity."),
+    list("report/template_details_sample/template_details_sample.html", "Details — Sample", TRUE,
+         "<b>Repertoire composition:</b> clone-size distribution, clonal frequency categories, V/J gene usage, rank abundance, convergence, generation probability, VDJdb specificity."),
+    list("report/template_details_patient/template_details_patient.html", "Details — Patient", TRUE,
+         "<b>GIANA, GLIPH2 and TCRdist3 — all three methods' figures are here</b>, with how far they agree and the consensus clusters. None of the three has a report of its own."),
+    list("report/template_details_compare/template_details_compare.html", "Details — Comparison", TRUE,
+         "Clonal dynamics between timepoints, TCR sharing and publicity, repertoire overlap, selection against recombination bias."),
+    list("Consensus_Clustering/Clonotype_Clustering_Consensus_Report.html", "Consensus clustering", TRUE,
+         "Each consensus cluster, its members, and which methods support it."),
+    list("CoNGA/CoNGA_Report.html", "CoNGA", !is.null(conga_roll),
+         "Hit clusters where a TCR neighbourhood coincides with a GEX neighbourhood (GEX runs only)."),
+    list("TCRi/TCRi_Report.html", "TCRi", !is.null(tcri_roll),
+         "Predicted against observed phenotype per clone (GEX runs only)."),
+    list("TCell_Integration/TCell_Integration_Report.html", "T-cell integration", !is.null(tcell_roll),
+         "Barcode matching between VDJ and GEX, cell states, clone sizes on the UMAP (GEX runs only)."))
+  present <- Filter(function(r) isTRUE(r[[3]]), idx)
+  if (!length(present)) return(invisible(NULL))
+  td <- "padding:5px 10px;border-bottom:1px solid #f0f0ef;"
+  rows <- vapply(present, function(r) sprintf(
+    "<tr><td style=\"%swhite-space:nowrap;\"><b>%s</b><br><code style=\"font-size:0.8rem;\">%s</code></td><td style=\"%s\">%s</td></tr>",
+    td, r[[2]], htmltools::htmlEscape(r[[1]]), td, r[[4]]), character(1))
+  cat("\n### The other reports this run produced\n\n",
+      "Each is a full report in its own right; this summary pulls the headline numbers out of them.",
+      " Paths are relative to the run's output directory.\n\n",
+      "<table style=\"border-collapse:collapse;width:100%;font-size:0.85rem;margin:0.6rem 0 1.2rem 0;\">",
+      "<thead><tr><th style=\"text-align:left;padding:5px 10px;background:#f7f7f8;\">Report</th>",
+      "<th style=\"text-align:left;padding:5px 10px;background:#f7f7f8;\">What is in it</th></tr></thead><tbody>",
+      paste(rows, collapse = ""), "</tbody></table>\n\n", sep = "")
+})
+```
+
 {{< include ./_brief_intro.md >}}
 
 ```{r}
@@ -124,7 +171,7 @@ if (have(vq_beforeaft)) {
 ```{r}
 #| label: step-vdjqc-outputs
 outputs_tbl(
-  list("report/vdj_qc/VDJ_QC_analysis.html", "The full VDJ QC report: per-sample contig retention, chain pairing, CDR3 lengths, V/J gene usage and clonality."),
+  list("VDJ_QC/VDJ_QC_analysis.html", "The full VDJ QC report: per-sample contig retention, chain pairing, CDR3 lengths, V/J gene usage and clonality."),
   list("VDJ_QC/figures/", "Every figure of that report, saved as PNG and SVG, plus <code>figures/report/</code> with the interactive copies."),
   list("VDJ_QC/tables/qc_filter_attrition.tsv", "Cells and contigs remaining after each filter, in order: which filter removed what."),
   list("VDJ_QC/tables/pairing_status_all.tsv", "One row per cell: chains, CDR3s, V/J genes, clonotype and pairing status."),
@@ -165,7 +212,7 @@ a T cell.\n\n")
 ```{r}
 #| label: step-tcell-outputs
 if (has_gex) outputs_tbl(
-  list("report/tcell_integration/", "The full integration report: barcode matching, cell states, clone sizes on the UMAP."),
+  list("TCell_Integration/TCell_Integration_Report.html", "The full integration report: barcode matching, cell states, clone sizes on the UMAP."),
   list("TCell_Integration/.../tables/tcr_merge_per_sample_coverage.tsv", "Per sample: GEX cells, TCR cells and how many matched — the table to check a suspect library against."),
   list("TCell_Integration/.../figures/", "Saved figures, interactive and static."))
 ```
@@ -232,7 +279,7 @@ recovered simply by completing the sample sheet and re-running.
 ```{r}
 #| label: step-pseudobulk-outputs
 outputs_tbl(
-  list("report/template_qc/", "The QC &amp; Run Info report: run parameters, this gate, and every QC figure in full."),
+  list("report/template_qc/template_qc.html", "The QC &amp; Run Info report: run parameters, this gate, and every QC figure in full."),
   list("pseudobulk_qc/sample_inclusion_summary.csv", "One row per sample: included or removed, and why."),
   list("pseudobulk_qc/pseudobulk_qc_summary.csv", "Clone and cell counts per sample against the thresholds."))
 ```
@@ -365,7 +412,9 @@ if (have(smp_stats) && all(c("rarefied", "rare_depth") %in% names(smp_stats))) {
 ```{r}
 #| label: step-sample-outputs
 outputs_tbl(
-  list("report/template_details_sample/", "The Details: Sample report — per-sample clonality, gene usage, CDR3 length, VDJdb and TCRdist in full."),
+  list("report/template_details_sample/template_details_sample.html", "The Details: Sample report — <b>every repertoire-composition figure is here</b>: clone-size distribution, clonal frequency categories, V/J gene usage, rank abundance, convergence, generation probability and VDJdb specificity."),
+  list("report/template_details_sample/figures/", "Each of those figures on its own, as PNG, SVG, interactive HTML and JSON."),
+  list("repertoire/", "The repertoire tables themselves — summary, clone-size bins, sample and patient overlap, clone sharing, diversity by group. Tables only; the figures drawn from them are in the report above."),
   list("sample/sample_stats.csv", "One row per sample: clones, clonality, Simpson index, CDR3 length, convergence."),
   list("results/", "The core tables every figure in the reports is drawn from."))
 ```
@@ -409,7 +458,8 @@ receptors rather than a shared response.
 ```{r}
 #| label: step-repertoire-outputs
 outputs_tbl(
-  list("report/template_details_compare/", "The Details: Comparison report — overlap, sharing and selection in full."),
+  list("report/template_details_compare/template_details_compare.html", "The Details: Comparison report — overlap, sharing and selection in full."),
+  list("report/template_details_compare/figures/", "Each of its figures on its own, as PNG, SVG, interactive HTML and JSON."),
   list("repertoire/repertoire_summary.tsv", "Per sample: clone counts and size distribution."),
   list("repertoire/overlap_samples.tsv", "Pairwise overlap between samples."))
 ```
@@ -459,9 +509,10 @@ members, never by its number.
 ```{r}
 #| label: step-clustering-outputs
 outputs_tbl(
-  list("report/template_details_patient/", "The Details: Patient report — each method's clusters, motifs and networks."),
+  list("report/template_details_patient/template_details_patient.html", "<b>Every GIANA, GLIPH2 and TCRdist3 figure is in this one report</b> — the three methods have no report of their own. Clusters, motifs, networks, distance distributions, and how far the methods agree."),
+  list("report/template_details_patient/figures/", "Each of those figures on its own, as PNG and SVG for a paper plus an interactive HTML and the JSON behind it."),
   list("bridge/cluster_rollup/", "Per-method cluster tables and the clonotype-to-cluster map."),
-  list("giana/, gliph2/, tcrdist3/", "Each method's raw output."))
+  list("giana/, gliph2/, tcrdist3/", "Each method's raw output — tables only, no figures; the figures are drawn from these in the report above."))
 ```
 
 ```{r}
@@ -502,7 +553,7 @@ clones rather than a common response.
 ```{r}
 #| label: step-compare-outputs
 outputs_tbl(
-  list("report/template_details_compare/", "The Details: Comparison report — every comparison in full."),
+  list("report/template_details_compare/template_details_compare.html", "The Details: Comparison report — every comparison in full."),
   list("compare/clonal_dynamics/", "Expansion and contraction tests between timepoints."),
   list("compare/cdr3_sharing.tsv", "Which CDR3s are shared, and by which samples."),
   list("compare/selection_summary.tsv", "V/J usage against the baseline."))
@@ -542,7 +593,7 @@ hits is not evidence of absence.\n\n")
 ```{r}
 #| label: step-conga-outputs
 if (have(conga_roll)) outputs_tbl(
-  list("report/conga/", "The full CoNGA report: hit clusters, their cell states and receptors."),
+  list("CoNGA/CoNGA_Report.html", "The full CoNGA report: hit clusters, their cell states and receptors."),
   list("CoNGA/.../tables/conga_cluster_summary.tsv", "One row per hit cluster: cells, receptors and cell states."),
   list("CoNGA/.../figures/", "Saved figures, interactive and static."))
 ```
@@ -616,7 +667,7 @@ if (have(cons_clusters)) itable(cons_clusters, caption = "Consensus clusters, th
 ```{r}
 #| label: step-consensus-outputs
 outputs_tbl(
-  list("report/consensus_clustering/", "The full consensus report: each cluster, its members and the methods behind it."),
+  list("Consensus_Clustering/Clonotype_Clustering_Consensus_Report.html", "The full consensus report: each cluster, its members and the methods behind it."),
   list("Consensus_Clustering/.../tables/consensus_cluster_summary.tsv", "One row per consensus cluster: patient, members, supporting methods."),
   list("Consensus_Clustering/.../tables/pairwise_method_overlap.tsv", "How much any two methods agreed."))
 ```
@@ -649,7 +700,7 @@ is noise.\n\n")
 ```{r}
 #| label: step-tcri-outputs
 if (have(tcri_roll)) outputs_tbl(
-  list("report/tcri/", "The full TCRi report: score distributions, per-clone summaries, cell states."),
+  list("TCRi/TCRi_Report.html", "The full TCRi report: score distributions, per-clone summaries, cell states."),
   list("TCRi/.../tables/high_tcri_clone_summary.tsv", "The highest-scoring clones with their sizes and states."),
   list("TCRi/.../figures/", "Saved figures, interactive and static."))
 ```
