@@ -737,6 +737,22 @@
       "type": "string",
       "description": "AWS region for -profile aws_spot."
     },
+    "hpc_queue": {
+      "type": "string",
+      "description": "Scheduler partition / queue for -profile hpc. Unset: the cluster's default partition."
+    },
+    "hpc_account": {
+      "type": "string",
+      "description": "Billing account passed as --account for -profile hpc, on clusters that require one."
+    },
+    "apptainer_cache": {
+      "type": "string",
+      "description": "Directory for converted .sif images under -profile hpc. Keep it shared between runs and off a quota'd home. Default: $HOME/.apptainer/cache."
+    },
+    "apptainer_bind": {
+      "type": "string",
+      "description": "Extra paths to bind into containers under -profile hpc, comma-separated (e.g. \"/scratch4,/data\")."
+    },
     "tcrdist_min_cells_per_group": {
       "type": "integer",
       "default": 10
