@@ -739,11 +739,22 @@
     },
     "hpc_queue": {
       "type": "string",
-      "description": "Scheduler partition / queue for -profile hpc. Unset: the cluster's default partition."
+      "description": "Scheduler queue / partition for -profile hpc. Unset: the cluster's default queue."
     },
     "hpc_account": {
       "type": "string",
-      "description": "Billing account passed as --account for -profile hpc, on clusters that require one."
+      "description": "Billing account or project for -profile hpc, emitted as --account= on SLURM, -P on LSF, -A on PBS/SGE."
+    },
+    "hpc_executor": {
+      "type": "string",
+      "enum": ["lsf", "slurm", "pbs", "sge", "local"],
+      "description": "Force the scheduler under -profile hpc instead of detecting it from bsub/sbatch/qsub on PATH. Same as -profile lsf / slurm / pbs / sge."
+    },
+    "hpc_container_engine": {
+      "type": "string",
+      "enum": ["apptainer", "singularity"],
+      "default": "apptainer",
+      "description": "Container engine for -profile hpc. Use singularity on clusters that ship only the older command."
     },
     "apptainer_cache": {
       "type": "string",
